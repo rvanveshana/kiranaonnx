@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "language": "en",
   "paths": {
-    "src": "bindings/kirana",
+    "src": "lib",
     "deps": ".kirana/deps",
     "devDeps": ".kirana/dev_deps",
     "tests": "tests",

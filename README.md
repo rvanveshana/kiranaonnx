@@ -72,7 +72,7 @@ rt.close()
 zig build -Doptimize=ReleaseFast
 zig build test
 
-$env:KIRANA_LIB_DIRS = "bindings/kirana"
+$env:KIRANA_LIB_DIRS = "lib"
 kirana run tests/kiranaonnx_test.krn
 ```
 

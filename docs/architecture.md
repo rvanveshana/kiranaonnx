@@ -23,7 +23,7 @@ With `KiranaIMG` + `KiranaONNX`:
 2. `OnnxSession.run_f32(...)` wraps that exact memory pointer using `CreateTensorWithDataAsOrtValue` (**zero allocation, zero copy**).
 3. Output embeddings write directly into a caller-owned `kirana.buffers` buffer ready for `KiranaVec`.
 
-## 4. Constant-Memory Streaming `ModelHub` (`bindings/kirana/kiranaonnx/hub.krn`)
+## 4. Constant-Memory Streaming `ModelHub` (`lib/kiranaonnx/hub.krn`)
 
 - Maintains a declarative catalog split into **Core** (lightweight essential models) and **Optional Pro Pack** (specialized denoise/segmentation/LUT models).
 - Downloads large ONNX weights using KiranaLang's `kirana.http.download_file()` streaming primitive—using constant RAM even for 200+ MB model files.
