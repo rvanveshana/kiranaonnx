@@ -5,3 +5,7 @@ zig-out/
 *.lib
 *.onnx
 .idea/
+
+.kirana/
+dist/
+
