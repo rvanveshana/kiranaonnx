@@ -1,14 +1,19 @@
-﻿{
-  "name": "KiranaONNX",
-  "version": "v0.1.0",
-  "versions": ["v0.1.0", "latest"],
-  "description": "Zero-Copy ONNX Runtime & On-Demand ModelHub for KiranaLang.",
-  "repoUrl": "https://github.com/rvanveshana/kiranaonnx",
-  "baseUrl": "https://rvanveshana.github.io/kiranaonnx",
-  "docsDir": "docs",
-  "sources": ["lib"],
-  "outDir": "site",
-  "accent": "#f59e0b",
-  "customCssPath": "",
-  "customFooterHtml": "KiranaONNX · Built with KiranaDoc"
+{
+    "name":  "KiranaONNX",
+    "version":  "v0.1",
+    "versions":  [
+                     "latest",
+                     "v0.1"
+                 ],
+    "versionGranularity":  "minor",
+    "description":  "Zero-copy local GPU/CPU ONNX Runtime inference bridge \u0026 ModelHub for KiranaLang.",
+    "repoUrl":  "https://github.com/rvanveshana/kiranaonnx",
+    "baseUrl":  "https://rvanveshana.github.io/kiranaonnx",
+    "docsDir":  "docs",
+    "sources":  [
+                    "lib"
+                ],
+    "outDir":  "site",
+    "accent":  "#8b5cf6",
+    "customFooterHtml":  "Built with KiranaDoc \u0026middot; Author: Ravikirana Byadarahalli \u0026middot; Sponsored by \u003ca href=\"https://rvanveshana.com\" target=\"_blank\" rel=\"noopener\"\u003eRV Anveshana\u003c/a\u003e"
 }
