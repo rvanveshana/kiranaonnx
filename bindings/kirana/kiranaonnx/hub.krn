@@ -1,0 +1,92 @@
+# kirana: language=en
+# kiranaonnx/hub.krn — Local ModelHub catalog & constant-memory streaming downloader.
+
+from kirana.http import download_file
+
+def default_catalog() -> dict:
+    return {
+        "mobileclip_s2_image": {
+            "filename": "mobileclip_s2_image.onnx",
+            "size_mb": 38,
+            "tier": "core",
+            "desc": "Aspect-preserving visual embeddings for bursts, semantic search & smart albums"
+        },
+        "mobileclip_s2_text": {
+            "filename": "mobileclip_s2_text.onnx",
+            "size_mb": 26,
+            "tier": "core",
+            "desc": "Offline natural-language text encoder paired with MobileCLIP-S2"
+        },
+        "scrfd_2_5g": {
+            "filename": "scrfd_2.5g.onnx",
+            "size_mb": 3,
+            "tier": "core",
+            "desc": "High-recall 50+ face detector for wide group and wedding shots"
+        },
+        "face_landmarker": {
+            "filename": "face_landmarker.onnx",
+            "size_mb": 4,
+            "tier": "core",
+            "desc": "ROI face landmarks for blink, smile, and front-gaze prominence scoring"
+        },
+        "adaint_3dlut": {
+            "filename": "adaint_3dlut.onnx",
+            "size_mb": 3,
+            "tier": "core",
+            "desc": "Image-adaptive 33x33x33 3D-LUT predictor for studio color grading"
+        },
+        "nafnet_sidd32": {
+            "filename": "nafnet_sidd_w32.onnx",
+            "size_mb": 17,
+            "tier": "pro",
+            "desc": "Optional Pro Pack tiled high-ISO denoiser (triggers at ISO >= 1600)"
+        },
+        "bisenet_face_parse": {
+            "filename": "bisenet_face_parsing.onnx",
+            "size_mb": 13,
+            "tier": "pro",
+            "desc": "Optional Pro Pack skin/eye/hair segmentation mask for portrait polish"
+        },
+        "mobilefacenet_arc": {
+            "filename": "w600k_mbf.onnx",
+            "size_mb": 13,
+            "tier": "pro",
+            "desc": "Optional Pro Pack face identity embeddings for 1-click People albums"
+        }
+    }
+
+class ModelHub:
+    def __init__(cache_dir: str = "models"):
+        self.cache_dir = cache_dir
+        self.catalog = default_catalog()
+
+    def model_path(model_id: str) -> str:
+        if not self.catalog.contains(model_id):
+            raise "ModelHub unknown model id: " + model_id
+        return __kirana_path_join(self.cache_dir, self.catalog[model_id]["filename"])
+
+    def is_installed(model_id: str) -> bool:
+        return __kirana_file_exists(self.model_path(model_id))
+
+    def list_status() -> list:
+        out = []
+        for mid in self.catalog.keys():
+            info = self.catalog[mid]
+            out.append({
+                "id": mid,
+                "tier": info["tier"],
+                "size_mb": info["size_mb"],
+                "desc": info["desc"],
+                "installed": self.is_installed(mid),
+                "path": self.model_path(mid)
+            })
+        return out
+
+    def ensure_downloaded(model_id: str, url: str) -> str:
+        dest = self.model_path(model_id)
+        if __kirana_file_exists(dest):
+            return dest
+        if not __kirana_file_exists(self.cache_dir):
+            __kirana_file_mkdir(self.cache_dir)
+        download_file(url, dest, 300000)
+        return dest

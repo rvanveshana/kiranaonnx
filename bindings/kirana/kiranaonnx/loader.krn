@@ -1,0 +1,30 @@
+# kirana: language=en
+# kiranaonnx/loader.krn — Automatic cross-OS native kiranaonnx library discovery.
+
+from kirana.ffi import open as ffi_open
+
+def load_native(explicit_path: str = "") -> int:
+    candidates = []
+    if explicit_path != "":
+        candidates.append(explicit_path)
+    env_p = __kirana_env("KIRANAONNX_LIB")
+    if env_p != none and str(env_p) != "":
+        candidates.append(str(env_p))
+    candidates.append("kiranaonnx.dll")
+    candidates.append("zig-out/bin/kiranaonnx.dll")
+    candidates.append("../kiranaonnx/zig-out/bin/kiranaonnx.dll")
+    candidates.append("../../kiranaonnx/zig-out/bin/kiranaonnx.dll")
+    candidates.append("bin/kiranaonnx.dll")
+    candidates.append("libkiranaonnx.so")
+    candidates.append("zig-out/lib/libkiranaonnx.so")
+    candidates.append("libkiranaonnx.dylib")
+    candidates.append("zig-out/lib/libkiranaonnx.dylib")
+
+    for path in candidates:
+        try:
+            lib = ffi_open(path)
+            if lib >= 0:
+                return lib
+        except:
+            pass
+    raise "KiranaONNX: could not locate kiranaonnx shared library"

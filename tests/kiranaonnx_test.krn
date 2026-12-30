@@ -1,0 +1,21 @@
+# kirana: language=en
+# tests/kiranaonnx_test.krn — VM + AOT verification for KiranaONNX bridge & ModelHub catalog.
+
+from kiranaonnx import create_runtime, create_model_hub
+
+def check(cond, msg: str):
+    if not cond:
+        raise "kiranaonnx_test FAILED: " + msg
+
+rt = create_runtime()
+check(rt.version() == "0.1.0", "version")
+prov = rt.provider()
+check(prov.length() > 0, "provider string")
+
+hub = create_model_hub("zig-out/models")
+status = hub.list_status()
+check(status.length() == 8, "expected 8 models in catalog, got " + str(status.length()))
+check(hub.model_path("mobileclip_s2_image").find("mobileclip_s2_image.onnx") >= 0, "model path")
+
+rt.close()
+print("kiranaonnx_test: PASS | provider=" + prov)

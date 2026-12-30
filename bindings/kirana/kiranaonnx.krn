@@ -1,0 +1,92 @@
+# kirana: language=en
+# kiranaonnx.krn — Zero-copy local GPU/CPU ONNX Runtime inference & ModelHub for KiranaLang.
+
+from kirana.ffi import (
+    ptr_is_null, ptr_release, call_cstr_0, call_void_ptr, call_ptr_i64,
+    call_ptr_cstr_ptr, call_ptr_cstr_i64_i64, call_ptr_cstr_cstr_i64,
+    call_ptr_cstr_buf_i64, call_ptr_cstr_ret
+)
+from kirana.buffers import alloc
+from kiranaonnx.loader import load_native
+from kiranaonnx.hub import ModelHub, default_catalog as _default_catalog
+
+def create_model_hub(cache_dir: str = "models") -> ModelHub:
+    return ModelHub(cache_dir)
+
+def default_catalog() -> dict:
+    return _default_catalog()
+
+class OnnxSession:
+    def __init__(lib: int, handle: int, model_path: str):
+        self.lib = lib
+        self.handle = handle
+        self.model_path = model_path
+        self.closed = false
+
+    def set_shape(name: str, shape: list) -> int:
+        parts = []
+        for d in shape:
+            parts.append(str(d))
+        csv = ",".join(parts)
+        return call_ptr_cstr_cstr_i64(self.lib, "konnx_session_set_input_shape", self.handle, name, csv)
+
+    def bind_f32(name: str, shape: list, f32_buf) -> int:
+        self.set_shape(name, shape)
+        return call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_f32", self.handle, name, f32_buf)
+
+    def bind_i64(name: str, shape: list, i64_buf) -> int:
+        self.set_shape(name, shape)
+        return call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_i64", self.handle, name, i64_buf)
+
+    def run_f32(output_name: str, max_floats: int):
+        out = alloc("f32", max_floats)
+        rc = call_ptr_cstr_buf_i64(self.lib, "konnx_session_run", self.handle, output_name, out)
+        if rc < 0:
+            raise "KiranaONNX run failed for output '" + output_name + "'"
+        return out
+
+    def last_output_len() -> int:
+        return call_ptr_i64(self.lib, "konnx_session_last_output_len", self.handle)
+
+    def close():
+        if not self.closed:
+            call_void_ptr(self.lib, "konnx_session_destroy", self.handle)
+            ptr_release(self.handle)
+            self.closed = true
+        return none
+
+class OnnxRuntime:
+    def __init__(ort_lib_path: str = "", intra_threads: int = 4, bridge_lib_path: str = ""):
+        self.lib = load_native(bridge_lib_path)
+        self.handle = call_ptr_cstr_i64_i64(self.lib, "konnx_runtime_create", ort_lib_path, intra_threads, 0)
+        if ptr_is_null(self.handle):
+            raise "KiranaONNX: failed to create runtime handle"
+        self.closed = false
+
+    def version() -> str:
+        return call_cstr_0(self.lib, "konnx_version")
+
+    def available() -> bool:
+        return call_ptr_i64(self.lib, "konnx_runtime_available", self.handle) == 1
+
+    def provider() -> str:
+        return call_ptr_cstr_ret(self.lib, "konnx_runtime_provider", self.handle)
+
+    def last_error() -> str:
+        return call_ptr_cstr_ret(self.lib, "konnx_runtime_last_error", self.handle)
+
+    def load_session(model_path: str) -> OnnxSession:
+        sh = call_ptr_cstr_ptr(self.lib, "konnx_session_load", self.handle, model_path)
+        if ptr_is_null(sh):
+            raise "KiranaONNX failed to load model " + model_path + ": " + self.last_error()
+        return OnnxSession(self.lib, sh, model_path)
+
+    def close():
+        if not self.closed:
+            call_void_ptr(self.lib, "konnx_runtime_destroy", self.handle)
+            ptr_release(self.handle)
+            self.closed = true
+        return none
+
+def create_runtime(ort_lib_path: str = "", intra_threads: int = 4, bridge_lib_path: str = "") -> OnnxRuntime:
+    return OnnxRuntime(ort_lib_path, intra_threads, bridge_lib_path)
