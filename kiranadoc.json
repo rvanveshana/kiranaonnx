@@ -1,0 +1,14 @@
+﻿{
+  "name": "KiranaONNX",
+  "version": "v0.1.0",
+  "versions": ["v0.1.0", "latest"],
+  "description": "Zero-Copy ONNX Runtime & On-Demand ModelHub for KiranaLang.",
+  "repoUrl": "https://github.com/rvanveshana/kiranaonnx",
+  "baseUrl": "https://rvanveshana.github.io/kiranaonnx",
+  "docsDir": "docs",
+  "sources": ["lib"],
+  "outDir": "site",
+  "accent": "#f59e0b",
+  "customCssPath": "",
+  "customFooterHtml": "KiranaONNX · Built with KiranaDoc"
+}

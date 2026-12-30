@@ -1,5 +1,8 @@
 # kirana: language=en
-# kiranaonnx.krn — Zero-copy local GPU/CPU ONNX Runtime inference & ModelHub for KiranaLang.
+## Zero-copy local GPU/CPU ONNX Runtime inference & ModelHub for KiranaLang.
+##
+## Exposes `OnnxSession` for direct buffer inference (DirectML / CoreML / CUDA / CPU)
+## and `ModelHub` for downloading and caching local `.onnx` models.
 
 from kirana.ffi import (
     ptr_is_null, ptr_release, call_cstr_0, call_void_ptr, call_ptr_i64,
