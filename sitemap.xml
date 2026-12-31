@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/</loc><priority>1.0</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/runtime-and-execution-providers/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/architecture/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/end-to-end-ai-pipelines/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/use-cases-and-advantages/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/model-hub-and-offline-caching/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/runtime-and-execution-providers/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/use-cases-and-advantages/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/end-to-end-ai-pipelines/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx-hub/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx-loader/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/</loc><priority>0.8</priority></url>
 </urlset>
