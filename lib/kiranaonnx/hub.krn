@@ -1,8 +1,13 @@
 # kirana: language=en
-# kiranaonnx/hub.krn — Local ModelHub catalog & constant-memory streaming downloader.
+## kiranaonnx.hub — Local ONNX ModelHub catalog & constant-memory streaming downloader.
+##
+## Defines the built-in catalog of core and pro-tier `.onnx` models and provides `ModelHub`
+## to resolve cached file paths, inspect local installation status, and download missing models.
 
 from kirana.http import download_file
 
+## Returns the built-in catalog of supported local ONNX vision, face, color, and embedding models.
+## @returns Dictionary mapping each model ID string to metadata (`filename`, `size_mb`, `tier`, `desc`).
 def default_catalog() -> dict:
     return {
         "mobileclip_s2_image": {
@@ -55,19 +60,31 @@ def default_catalog() -> dict:
         }
     }
 
+## Manages a local cache directory of ONNX models backed by `default_catalog()`.
 class ModelHub:
+    ## Initializes a `ModelHub` targeting `cache_dir` with the built-in model catalog.
+    ## @param cache_dir: Local directory where `.onnx` model files are cached (default `"models"`).
     def __init__(cache_dir: str = "models"):
         self.cache_dir = cache_dir
         self.catalog = default_catalog()
 
+    ## Resolves the expected local filesystem path for a cataloged model ID.
+    ## @param model_id: Model identifier key present in `self.catalog`.
+    ## @returns Joined path `<cache_dir>/<filename>` for the model.
+    ## @raises RuntimeError: If `model_id` is not present in the catalog.
     def model_path(model_id: str) -> str:
         if not self.catalog.contains(model_id):
             raise "ModelHub unknown model id: " + model_id
         return __kirana_path_join(self.cache_dir, self.catalog[model_id]["filename"])
 
+    ## Checks whether the `.onnx` file for `model_id` already exists in the local cache directory.
+    ## @param model_id: Model identifier key present in `self.catalog`.
+    ## @returns `true` if the cached model file exists on disk, `false` otherwise.
     def is_installed(model_id: str) -> bool:
         return __kirana_file_exists(self.model_path(model_id))
 
+    ## Lists all cataloged models with their tier, size, description, install status, and local path.
+    ## @returns List of status dicts containing `id`, `tier`, `size_mb`, `desc`, `installed`, and `path`.
     def list_status() -> list:
         out = []
         for mid in self.catalog.keys():
@@ -82,6 +99,10 @@ class ModelHub:
             })
         return out
 
+    ## Ensures `model_id` exists in `self.cache_dir`, creating the directory and downloading from `url` if missing.
+    ## @param model_id: Model identifier key present in `self.catalog`.
+    ## @param url: HTTP(S) download URL for the `.onnx` model file.
+    ## @returns Local filesystem path to the cached model file.
     def ensure_downloaded(model_id: str, url: str) -> str:
         dest = self.model_path(model_id)
         if __kirana_file_exists(dest):

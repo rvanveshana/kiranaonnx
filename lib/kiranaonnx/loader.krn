@@ -1,8 +1,16 @@
 # kirana: language=en
-# kiranaonnx/loader.krn — Automatic cross-OS native kiranaonnx library discovery.
+## kiranaonnx.loader — Automatic cross-OS native kiranaonnx shared library discovery.
+##
+## Probes an explicit override path, the `KIRANAONNX_LIB` environment variable,
+## and standard Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`) locations.
 
 from kirana.ffi import open as ffi_open
 
+## Discovers and opens the native `kiranaonnx` shared library via `kirana.ffi.open`.
+## Checks `explicit_path`, the `KIRANAONNX_LIB` environment variable, and common relative build/dist paths.
+## @param explicit_path: Optional explicit filesystem path to the native kiranaonnx library (auto-discovered when empty).
+## @returns Non-negative FFI library handle returned by `kirana.ffi.open`.
+## @raises RuntimeError: If no kiranaonnx shared library can be located or opened.
 def load_native(explicit_path: str = "") -> int:
     candidates = []
     if explicit_path != "":
