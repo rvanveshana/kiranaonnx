@@ -17,9 +17,9 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <a href="../../guides/inference-cookbook/">Inference Cookbook</a>
 <a href="../../guides/use-cases-and-advantages/">Use Cases And Advantages</a>
 <h3>API Reference</h3>
-<a class="active" href="../../api/kiranaonnx/">kiranaonnx</a>
 <a href="../../api/kiranaonnx-hub/">kiranaonnx.hub</a>
-<a href="../../api/kiranaonnx-loader/">kiranaonnx.loader</a></aside><main><div class="api-header"><span class="kind-pill kind-mod">MODULE</span><h1><code>kiranaonnx</code></h1></div>
+<a href="../../api/kiranaonnx-loader/">kiranaonnx.loader</a>
+<a class="active" href="../../api/kiranaonnx/">kiranaonnx</a></aside><main><div class="api-header"><span class="kind-pill kind-mod">MODULE</span><h1><code>kiranaonnx</code></h1></div>
 <div class="kdoc-summary"><p>kiranaonnx — Zero-Copy Local GPU/CPU ONNX Runtime Inference &amp; ModelHub for KiranaLang.</p>
 <p>Exposes <code>OnnxRuntime</code> and <code>OnnxSession</code> for direct buffer inference (DirectML / CoreML /</p>
 <p>CUDA / CPU) and <code>ModelHub</code> for downloading and caching local <code>.onnx</code> models.</p></div>
@@ -34,46 +34,46 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>lib</code></td><td>Loaded KiranaONNX bridge library handle.</td></tr>
 <tr><td><code>handle</code></td><td>Native session pointer handle.</td></tr>
-<tr><td><code>model_path</code></td><td>Filesystem path to the loaded `.onnx` model.</td></tr>
+<tr><td><code>model_path</code></td><td>Filesystem path to the loaded <code>.onnx</code> model.</td></tr>
 </tbody></table></div></div>
 </div>
 <div class="method-item" id="OnnxSession.set_shape">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>set_shape</strong>(<span class="args">name: str, shape: list</span>) <span class="arr">-&gt;</span> <span class="ty">int</span></div>
 <div class="kdoc-summary"><p>Declares the tensor dimensions for a named model input before binding data.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>name</code></td><td>ONNX graph input tensor name (e.g., `&quot;pixel_values&quot;`).</td></tr>
-<tr><td><code>shape</code></td><td>List of integer dimensions (e.g., `[1, 3, 224, 224]`).</td></tr>
+<tr><td><code>name</code></td><td>ONNX graph input tensor name (e.g., <code>&quot;pixel_values&quot;</code>).</td></tr>
+<tr><td><code>shape</code></td><td>List of integer dimensions (e.g., <code>[1, 3, 224, 224]</code>).</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>`0` on success.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span><code>0</code> on success.</span></div>
 </div>
 <div class="method-item" id="OnnxSession.bind_f32">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>bind_f32</strong>(<span class="args">name: str, shape: list, f32_buf</span>) <span class="arr">-&gt;</span> <span class="ty">int</span></div>
 <div class="kdoc-summary"><p>Binds a contiguous <code>f32</code> <code>kirana.buffers</code> tensor to a named model input with zero copying.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>name</code></td><td>ONNX graph input tensor name.</td></tr>
-<tr><td><code>shape</code></td><td>Tensor shape list (e.g., `[1, 3, 224, 224]`).</td></tr>
-<tr><td><code>f32_buf</code></td><td>Contiguous `f32` buffer (e.g., from `KiranaIMG.to_tensor_f32(224)`).</td></tr>
+<tr><td><code>shape</code></td><td>Tensor shape list (e.g., <code>[1, 3, 224, 224]</code>).</td></tr>
+<tr><td><code>f32_buf</code></td><td>Contiguous <code>f32</code> buffer (e.g., from <code>KiranaIMG.to_tensor_f32(224)</code>).</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>`0` on success.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span><code>0</code> on success.</span></div>
 </div>
 <div class="method-item" id="OnnxSession.bind_i64">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>bind_i64</strong>(<span class="args">name: str, shape: list, i64_buf</span>) <span class="arr">-&gt;</span> <span class="ty">int</span></div>
 <div class="kdoc-summary"><p>Binds a contiguous <code>i64</code> token/index buffer to a named model input.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>name</code></td><td>ONNX graph input tensor name (e.g., `&quot;input_ids&quot;`).</td></tr>
-<tr><td><code>shape</code></td><td>Tensor shape list (e.g., `[1, 77]`).</td></tr>
-<tr><td><code>i64_buf</code></td><td>Contiguous `i64` buffer.</td></tr>
+<tr><td><code>name</code></td><td>ONNX graph input tensor name (e.g., <code>&quot;input_ids&quot;</code>).</td></tr>
+<tr><td><code>shape</code></td><td>Tensor shape list (e.g., <code>[1, 77]</code>).</td></tr>
+<tr><td><code>i64_buf</code></td><td>Contiguous <code>i64</code> buffer.</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>`0` on success.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span><code>0</code> on success.</span></div>
 </div>
 <div class="method-item" id="OnnxSession.run_f32">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>run_f32</strong>(<span class="args">output_name: str, max_floats: int</span>)</div>
 <div class="kdoc-summary"><p>Executes forward inference on the bound inputs and writes the named output tensor into a new <code>f32</code> buffer.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>output_name</code></td><td>ONNX graph output tensor name (e.g., `&quot;image_embeds&quot;`).</td></tr>
-<tr><td><code>max_floats</code></td><td>Maximum number of `f32` elements expected in the output tensor.</td></tr>
+<tr><td><code>output_name</code></td><td>ONNX graph output tensor name (e.g., <code>&quot;image_embeds&quot;</code>).</td></tr>
+<tr><td><code>max_floats</code></td><td>Maximum number of <code>f32</code> elements expected in the output tensor.</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Contiguous `f32` output buffer.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Contiguous <code>f32</code> output buffer.</span></div>
 <div class="kdoc-sec"><h4>Raises</h4><ul class="param-list">
 <li><code class="err-ty">RuntimeError</code> &mdash; If ONNX Runtime execution fails.</li>
 </ul></div>
@@ -81,7 +81,7 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="method-item" id="OnnxSession.last_output_len">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>last_output_len</strong>(<span class="args"></span>) <span class="arr">-&gt;</span> <span class="ty">int</span></div>
 <div class="kdoc-summary"><p>Returns the exact number of elements produced by the most recent <code>run_f32()</code> invocation.</p></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Element count as `int`.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Element count as <code>int</code>.</span></div>
 </div>
 <div class="method-item" id="OnnxSession.close">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>close</strong>(<span class="args"></span>)</div>
@@ -97,8 +97,8 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>__init__</strong>(<span class="args">ort_lib_path: str = &quot;&quot;, intra_threads: int = 4, bridge_lib_path: str = &quot;&quot;</span>)</div>
 <div class="kdoc-summary"><p>Initializes a new ONNX Runtime environment.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>ort_lib_path</code></td><td>Optional explicit path to `onnxruntime.dll` / `libonnxruntime.so`.</td></tr>
-<tr><td><code>intra_threads</code></td><td>Number of CPU intra-op threads (default `4`).</td></tr>
+<tr><td><code>ort_lib_path</code></td><td>Optional explicit path to <code>onnxruntime.dll</code> / <code>libonnxruntime.so</code>.</td></tr>
+<tr><td><code>intra_threads</code></td><td>Number of CPU intra-op threads (default <code>4</code>).</td></tr>
 <tr><td><code>bridge_lib_path</code></td><td>Optional explicit path to the KiranaONNX bridge shared library.</td></tr>
 </tbody></table></div></div>
 <div class="kdoc-sec"><h4>Raises</h4><ul class="param-list">
@@ -113,7 +113,7 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="method-item" id="OnnxRuntime.available">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>available</strong>(<span class="args"></span>) <span class="arr">-&gt;</span> <span class="ty">bool</span></div>
 <div class="kdoc-summary"><p>Reports whether a usable ONNX Runtime shared library was discovered and initialized.</p></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>`true` if inference is ready, `false` otherwise.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span><code>true</code> if inference is ready, <code>false</code> otherwise.</span></div>
 </div>
 <div class="method-item" id="OnnxRuntime.provider">
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>provider</strong>(<span class="args"></span>) <span class="arr">-&gt;</span> <span class="ty">str</span></div>
@@ -129,9 +129,9 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="sig-sm"><span class="kind-pill kind-mth">METHOD</span> <span class="kw">def</span> <strong>load_session</strong>(<span class="args">model_path: str</span>) <span class="arr">-&gt;</span> <span class="ty">OnnxSession</span></div>
 <div class="kdoc-summary"><p>Loads an <code>.onnx</code> model file into an executable <code>OnnxSession</code>.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>model_path</code></td><td>Path to the `.onnx` model file.</td></tr>
+<tr><td><code>model_path</code></td><td>Path to the <code>.onnx</code> model file.</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Ready-to-run `OnnxSession`.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Ready-to-run <code>OnnxSession</code>.</span></div>
 <div class="kdoc-sec"><h4>Raises</h4><ul class="param-list">
 <li><code class="err-ty">RuntimeError</code> &mdash; If the model file cannot be loaded or validated.</li>
 </ul></div>
@@ -147,9 +147,9 @@ CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.","u
 <div class="sig"><span class="kind-pill kind-fn">FUNCTION</span> <span class="kw">def</span> <strong>create_model_hub</strong>(<span class="args">cache_dir: str = &quot;models&quot;</span>) <span class="arr">-&gt;</span> <span class="ty">ModelHub</span></div>
 <div class="kdoc-summary"><p>Creates a local <code>ModelHub</code> manager that downloads and caches <code>.onnx</code> models with SHA-256 verification.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>cache_dir</code></td><td>Local directory where downloaded models are stored (default `&quot;models&quot;`).</td></tr>
+<tr><td><code>cache_dir</code></td><td>Local directory where downloaded models are stored (default <code>&quot;models&quot;</code>).</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Configured `ModelHub` instance.</span></div>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Configured <code>ModelHub</code> instance.</span></div>
 <div class="kdoc-sec"><h4>Example</h4><div class="code-wrap"><span class="code-lang">kirana</span><button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code class="language-kirana">hub = create_model_hub(&quot;models&quot;)
 model_path = hub.ensure(&quot;clip_vit_b32_visual&quot;)</code></pre></div></div>
 </section>
@@ -163,11 +163,11 @@ model_path = hub.ensure(&quot;clip_vit_b32_visual&quot;)</code></pre></div></div
 <div class="kdoc-summary"><p>Factory helper creating an initialized <code>OnnxRuntime</code>.</p></div>
 <div class="kdoc-sec"><h4>Parameters</h4><div class="table-wrap"><table class="param-table"><thead><tr><th>Parameter</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>ort_lib_path</code></td><td>Optional explicit path to ONNX Runtime shared library.</td></tr>
-<tr><td><code>intra_threads</code></td><td>CPU thread count (default `4`).</td></tr>
+<tr><td><code>intra_threads</code></td><td>CPU thread count (default <code>4</code>).</td></tr>
 <tr><td><code>bridge_lib_path</code></td><td>Optional explicit path to KiranaONNX bridge library.</td></tr>
 </tbody></table></div></div>
-<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Newly created `OnnxRuntime`.</span></div>
-</section><div class="pager"><a class="pager-card" href="../../guides/use-cases-and-advantages/"><small>&larr; Previous</small><strong>Use Cases And Advantages</strong></a><a class="pager-card right" href="../../api/kiranaonnx-hub/"><small>Next &rarr;</small><strong>kiranaonnx.hub</strong></a></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranaonnx/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
+<div class="kdoc-ret"><span class="ret-lbl">Returns</span> <span>Newly created <code>OnnxRuntime</code>.</span></div>
+</section><div class="pager"><a class="pager-card" href="../../api/kiranaonnx-loader/"><small>&larr; Previous</small><strong>kiranaonnx.loader</strong></a><div></div></div><footer>Built with <a href="https://rvanveshana.github.io/kiranadoc/" target="_blank" rel="noopener">KiranaDoc</a> &middot; Author: <strong>Ravikirana Byadarahalli</strong> &middot; Sponsored by <a href="https://rvanveshana.com" target="_blank" rel="noopener"><strong>RV Anveshana</strong></a> &middot; <a href="https://github.com/rvanveshana/kiranaonnx/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute (Code, Fixes &amp; Docs)</a> &middot; Version latest</footer></main><nav class="toc" aria-label="On this page"><h3>On This Page</h3>
 <a class="toc-h2" href="#classes">Classes</a>
 <a class="toc-h3" href="#class-OnnxSession">OnnxSession</a>
 <a class="toc-h3" href="#class-OnnxRuntime">OnnxRuntime</a>

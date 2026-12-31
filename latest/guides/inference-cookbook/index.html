@@ -5,9 +5,9 @@
 <a class="active" href="../../guides/inference-cookbook/">Inference Cookbook</a>
 <a href="../../guides/use-cases-and-advantages/">Use Cases And Advantages</a>
 <h3>API Reference</h3>
-<a href="../../api/kiranaonnx/">kiranaonnx</a>
 <a href="../../api/kiranaonnx-hub/">kiranaonnx.hub</a>
-<a href="../../api/kiranaonnx-loader/">kiranaonnx.loader</a></aside><main><h1>Local GPU/CPU Inference &amp; ModelHub Guide</h1>
+<a href="../../api/kiranaonnx-loader/">kiranaonnx.loader</a>
+<a href="../../api/kiranaonnx/">kiranaonnx</a></aside><main><h1>Local GPU/CPU Inference &amp; ModelHub Guide</h1>
 <p><strong>KiranaONNX</strong> lets <strong>KiranaLang</strong> desktop, CLI, and server programs run local ONNX neural networks at full hardware speed — using <strong>DirectML (Windows GPU)</strong>, <strong>CUDA</strong>, <strong>CoreML</strong>, or <strong>CPU</strong> — with zero-copy <code>kirana.buffers</code> tensor exchange and a built-in <code>ModelHub</code> downloader.</p>
 <div class="mermaid-card"><div class="mermaid">flowchart LR
     Hub[&quot;ModelHub (Local Cache + SHA256)&quot;] --&gt; Sess[&quot;OnnxSession&quot;]
