@@ -65,7 +65,7 @@ rt.close()
 | Guide | Description |
 | :--- | :--- |
 | [Architecture & DirectML Loader](docs/architecture.md) | Dynamic `OrtGetApiBase()` v17 dispatch, DirectML GPU detection, zero-copy tensor binding |
-| [Complete API Reference](docs/api-reference.md) | `OnnxRuntime`, `OnnxSession`, `ModelHub` catalog & C-ABI signatures |
+| [Complete API Reference](https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/) | `OnnxRuntime`, `OnnxSession`, `ModelHub` catalog & C-ABI signatures |
 | [Use Cases & Advantages](docs/use-cases-and-advantages.md) | Offline desktop AI apps, vision/CLIP search, local face/landmark pipelines, and tiny installers |
 
 ---
