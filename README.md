@@ -64,7 +64,10 @@ rt.close()
 
 | Guide | Description |
 | :--- | :--- |
-| [Architecture & DirectML Loader](docs/architecture.md) | Dynamic `OrtGetApiBase()` v17 dispatch, DirectML GPU detection, zero-copy tensor binding |
+| [Runtime & Execution Providers](docs/runtime-and-execution-providers.md) | `create_runtime()`, dynamic ORT v17/v14 loading, DirectML GPU vs CPU fallback, and thread tuning |
+| [ModelHub & Offline Caching](docs/model-hub-and-offline-caching.md) | Complete 8-model Core/Pro catalog, constant-memory streaming downloads, SHA-256 verification, and air-gapped bundles |
+| [End-to-End AI Pipelines](docs/end-to-end-ai-pipelines.md) | Complete `OnnxSession` API plus runnable `KiranaIMG` → `KiranaONNX` → `KiranaVec` → `KiranaDB` pipelines |
+| [Architecture & DirectML Loader](docs/architecture.md) | Dynamic `OrtGetApiBase()` v17 dispatch, DirectML GPU detection, and zero-copy tensor binding |
 | [Complete API Reference](https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/) | `OnnxRuntime`, `OnnxSession`, `ModelHub` catalog & C-ABI signatures |
 | [Use Cases & Advantages](docs/use-cases-and-advantages.md) | Offline desktop AI apps, vision/CLIP search, local face/landmark pipelines, and tiny installers |
 
