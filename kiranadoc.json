@@ -6,14 +6,17 @@
                      "v0.1"
                  ],
     "versionGranularity":  "minor",
-    "description":  "Zero-copy local GPU/CPU ONNX Runtime inference bridge \u0026 ModelHub for KiranaLang.",
+    "description":  "Zero-copy local GPU/CPU ONNX Runtime inference bridge and ModelHub for KiranaLang.",
+    "author":  "Ravikirana Byadarahalli",
+    "sponsorName":  "RV Anveshana",
+    "sponsorUrl":  "https://rvanveshana.com",
     "repoUrl":  "https://github.com/rvanveshana/kiranaonnx",
     "baseUrl":  "https://rvanveshana.github.io/kiranaonnx",
     "docsDir":  "docs",
+    "assetsDir":  "docs/assets",
     "sources":  [
                     "lib"
                 ],
     "outDir":  "site",
-    "accent":  "#8b5cf6",
-    "customFooterHtml":  "Built with KiranaDoc \u0026middot; Author: Ravikirana Byadarahalli \u0026middot; Sponsored by \u003ca href=\"https://rvanveshana.com\" target=\"_blank\" rel=\"noopener\"\u003eRV Anveshana\u003c/a\u003e"
+    "accent":  "#8b5cf6"
 }
