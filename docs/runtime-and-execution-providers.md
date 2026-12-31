@@ -1,15 +1,17 @@
 # Runtime Initialization & Hardware Execution Providers
 
-**KiranaONNX** brings local, zero-copy neural network inference to **KiranaLang** desktop, CLI, and server applications in a **~26 KB** native bridge. Rather than statically bundling a multi-hundred-megabyte AI runtime inside your app binary, `OnnxRuntime` dynamically resolves Microsoft's official **ONNX Runtime C API (v17 / v14)** at startup, automatically negotiates **Windows DirectML GPU acceleration** with transparent **CPU fallback**, and degrades gracefully when ONNX Runtime is absent on a user's machine.
+**KiranaONNX** dynamically loads Microsoft's official **ONNX Runtime C API (`v17`, with `v14` fallback)** so your **KiranaLang** apps stay tiny while unlocking full hardware acceleration across **Windows DirectML**, **NVIDIA CUDA**, **Apple CoreML**, and **multi-threaded CPU**.
 
 ```mermaid
 flowchart LR
-    App["KiranaLang App<br/>create_runtime()"] --> Loader["Bridge Loader<br/>(lib/kiranaonnx/loader.krn)"]
-    Loader --> Bridge["kiranaonnx Bridge (~26 KB)<br/>(src/runtime.zig)"]
-    Bridge --> ORT["Dynamic Load: onnxruntime<br/>OrtGetApiBase() -> API v17 (or v14)"]
-    ORT --> Check{"OrtSessionOptionsAppend<br/>ExecutionProvider_DML?"}
-    Check -->|Found & Device 0 OK| DML["DirectML GPU<br/>(NVIDIA / AMD / Intel)"]
-    Check -->|Absent or Init Error| CPU["Multi-Threaded CPU<br/>(intra_threads + Graph Opt 99)"]
+    App["KiranaLang App<br/>create_runtime()"] --> Loader["Bridge Loader<br/>kirana.ffi.open('kiranaonnx')"]
+    Loader --> Bridge["KiranaONNX Bridge<br/>(src/runtime.zig)"]
+    Bridge --> ORT["Dynamic Load: onnxruntime<br/>OrtGetApiBase() -> v17 (or v14)"]
+    ORT --> Probe["Verified EP Probe<br/>DirectML -> CUDA -> CoreML -> CPU"]
+    Probe -->|Win GPU OK| DML["DirectML<br/>(DisableMemPattern + ORT_SEQUENTIAL)"]
+    Probe -->|NVIDIA OK| CUDA["CUDA GPU"]
+    Probe -->|macOS OK| CoreML["CoreML (Neural Engine / GPU)"]
+    Probe -->|Fallback| CPU["Multi-Threaded CPU<br/>(intra_threads + ORT_ENABLE_ALL)"]
     ORT -.->|Library Missing| Unavail["Graceful Degrade<br/>available() == false<br/>provider() == 'unavailable'"]
 ```
 
@@ -17,7 +19,7 @@ flowchart LR
 
 ## 1. Creating & Inspecting `OnnxRuntime`
 
-Use `create_runtime()` (or `OnnxRuntime(...)`) once at application startup and reuse that runtime handle to load one or more `OnnxSession` models:
+Create one `OnnxRuntime` per process (or per worker pool) and reuse it to load one or more `OnnxSession` models:
 
 ```kirana
 from kiranaonnx import create_runtime
@@ -27,86 +29,85 @@ rt = create_runtime("", 4, "")
 try:
     print("KiranaONNX version:", rt.version())      # e.g. "0.1.0"
     print("ORT available:     ", rt.available())    # true or false
-    print("Active provider:   ", rt.provider())     # "DirectML", "CPU", or "unavailable"
+    print("Active provider:   ", rt.provider())     # "DirectML", "CUDA", "CoreML", "CPU", or "unavailable"
     if not rt.available():
         print("Diagnostic:", rt.last_error())
 finally:
     rt.close()
 ```
 
-### Runtime Status Methods
+### `OnnxRuntime` Method Reference
 
-| Method | Return Type | Meaning |
+| Method | Return Type | Behavior |
 | :--- | :---: | :--- |
 | `rt.version()` | `str` | Semantic version of the KiranaONNX bridge (e.g., `"0.1.0"`). |
-| `rt.available()` | `bool` | `true` when ONNX Runtime loaded cleanly, `OrtApi` v17/v14 resolved, and `OrtEnv` + `CpuMemoryInfo` initialized. |
-| `rt.provider()` | `str` | Active hardware execution provider: `"DirectML"`, `"CPU"`, or `"unavailable"`. |
+| `rt.available()` | `bool` | `true` when ONNX Runtime loaded cleanly, `OrtApi` v17/v14 resolved, and `OrtEnv` + CPU memory info initialized. |
+| `rt.provider()` | `str` | Verified execution provider: `"DirectML"`, `"CUDA"`, `"CoreML"`, `"CPU"`, or `"unavailable"`. |
 | `rt.last_error()` | `str` | Most recent ONNX Runtime or loader diagnostic string (`""` if no error occurred). |
-| `rt.load_session(model_path)` | `OnnxSession` | Loads and optimizes an `.onnx` graph (raises on error; inspect `rt.last_error()` for details). |
-| `rt.close()` | `none` | Deterministically releases `OrtMemoryInfo`, `OrtEnv`, and the dynamically loaded library handle (safe to call multiple times). |
+| `rt.load_session(model_path)` | `OnnxSession` | Loads and optimizes an `.onnx` graph (raises on error with `rt.last_error()`). |
+| `rt.close()` | `none` | Idempotently closes the runtime handle. Active child sessions safely keep native resources alive via atomic refcounting until they close. |
+
+> [!NOTE]
+> Calling `version()`, `available()`, `provider()`, `last_error()`, or `load_session()` after `rt.close()` raises a clear `"KiranaONNX: OnnxRuntime is closed"` error instead of touching a freed handle.
 
 ---
 
-## 2. Shared Library Discovery & Search Order
+## 2. Shared Library Discovery & Environment Variables
 
-KiranaONNX loads **two** shared libraries cleanly in sequence:
+KiranaONNX resolves two native libraries cleanly in sequence:
 
-### Stage A: KiranaONNX Bridge Discovery (`lib/kiranaonnx/loader.krn`)
+### Stage A: KiranaONNX Bridge (`lib/kiranaonnx/loader.krn`)
 
-When `create_runtime(..., bridge_lib_path)` runs, `load_native()` searches in this exact order:
-1. Explicit `bridge_lib_path` argument (if non-empty)
-2. `KIRANAONNX_LIB` environment variable
-3. Windows: `kiranaonnx.dll`, `dist/lib/kiranaonnx.dll`, `dist/kiranaonnx.dll`, `.kirana/deps/kiranaonnx.dll`, `zig-out/bin/kiranaonnx.dll`, `../kiranaonnx/dist/lib/kiranaonnx.dll`, `../kiranaonnx/zig-out/bin/kiranaonnx.dll`, `../../kiranaonnx/zig-out/bin/kiranaonnx.dll`, `bin/kiranaonnx.dll`
-4. Linux: `libkiranaonnx.so`, `dist/lib/libkiranaonnx.so`, `zig-out/lib/libkiranaonnx.so`
-5. macOS: `libkiranaonnx.dylib`, `dist/lib/libkiranaonnx.dylib`, `zig-out/lib/libkiranaonnx.dylib`
+1. Explicit `bridge_lib_path` argument passed to `create_runtime()` (or `create_model_hub()`).
+2. `KIRANAONNX_LIB` environment variable (via `kirana.path.env_get`).
+3. Built-in `kirana.ffi.open("kiranaonnx")` cross-OS auto-discovery—automatically searching the executable directory, `KIRANA_LIB_DIRS`, `dist/lib`, `zig-out/bin`, `zig-out/lib`, and sibling package folders across Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`).
 
-### Stage B: Official ONNX Runtime Library Discovery (`src/runtime.zig`)
+### Stage B: Official ONNX Runtime Library (`src/runtime.zig`)
 
-Once the bridge is open, `Runtime.init()` dynamically loads Microsoft's ONNX Runtime shared library (`LoadLibraryW` on Windows, `std.DynLib.open` on Linux/macOS):
+1. Explicit `ort_lib_path` argument passed to `create_runtime(ort_lib_path, ...)`.
+2. `ONNXRUNTIME_LIB` environment variable (UTF-8 safe on Windows via `GetEnvironmentVariableW`, POSIX `getenv` on Linux/macOS).
+3. Executable directory (`<exe_dir>/`, `<exe_dir>/bin/`, `<exe_dir>/lib/`, `<exe_dir>/models/`).
+4. Platform default locations:
 
-| Platform | Search Order |
+| Platform | Default Library Search Paths |
 | :--- | :--- |
-| **All OS (First)** | Explicit `ort_lib_path` argument passed to `create_runtime(ort_lib_path, ...)` (if non-empty) |
-| **Windows** | `onnxruntime.dll` → `bin/onnxruntime.dll` → `models/onnxruntime.dll` |
-| **macOS** | `libonnxruntime.dylib` → `/usr/local/lib/libonnxruntime.dylib` |
-| **Linux** | `libonnxruntime.so` → `/usr/lib/libonnxruntime.so` |
-
-After opening the library, KiranaONNX resolves `OrtGetApiBase()` and requests **ORT API v17** (supported across ONNX Runtime `1.17` through `1.22+`), automatically falling back to **ORT API v14** on older system installations.
+| **Windows** | `onnxruntime.dll`, `bin/onnxruntime.dll`, `models/onnxruntime.dll` |
+| **Linux** | `libonnxruntime.so`, `/usr/local/lib/libonnxruntime.so`, `/usr/lib/libonnxruntime.so`, `/usr/lib/x86_64-linux-gnu/libonnxruntime.so`, `/usr/lib/aarch64-linux-gnu/libonnxruntime.so` |
+| **macOS** | `libonnxruntime.dylib`, `/opt/homebrew/lib/libonnxruntime.dylib`, `/usr/local/lib/libonnxruntime.dylib` |
 
 ---
 
 ## 3. Execution Providers: DirectML, CUDA, CoreML & CPU
 
-KiranaONNX configures every loaded session with **`GraphOptimizationLevel = 99` (`ORT_ENABLE_ALL`)** so operator fusion, constant folding, and layout optimizations run automatically.
+Every session enables **`GraphOptimizationLevel = 99` (`ORT_ENABLE_ALL`)** for operator fusion, constant folding, and layout transforms. KiranaONNX probes hardware providers in priority order and **only reports a GPU/NPU provider when EP registration actually succeeds**:
 
-| Execution Provider | Platform / GPUs | How KiranaONNX Handles It |
+| Provider | Target Hardware | Native Registration Details |
 | :--- | :--- | :--- |
-| **DirectML (`"DirectML"`)** | Windows 10/11 — NVIDIA, AMD Radeon, Intel Arc / Iris Xe | **Automatic zero-config detection**: if `onnxruntime.dll` exports `OrtSessionOptionsAppendExecutionProvider_DML` (shipped in `Microsoft.ML.OnnxRuntime.DirectML`), KiranaONNX attaches DirectML device `0` on `load_session()`. If GPU init fails (e.g. headless CI or outdated driver), `rt.provider()` automatically falls back to `"CPU"` and records the diagnostic in `rt.last_error()`. |
-| **Multi-Threaded CPU (`"CPU"`)** | Windows, Linux, macOS (x86_64 & ARM64) | Always available with any standard `onnxruntime` build; controlled by `intra_threads` and full `ORT_ENABLE_ALL` graph optimizations. |
-| **CUDA** | Linux / Windows with NVIDIA GPUs | Supported via CUDA-enabled `libonnxruntime.so` / `onnxruntime.dll` loaded through `ort_lib_path` (with CPU execution active by default until explicit CUDA EP registration is added to your ORT build/bridge). |
-| **CoreML** | macOS Apple Silicon (M1–M4 Neural Engine / GPU) | Supported via macOS `libonnxruntime.dylib` loaded through `ort_lib_path` alongside multi-core ARM64 NEON CPU execution. |
+| **DirectML (`"DirectML"`)** | Windows 10/11 — NVIDIA, AMD Radeon, Intel Arc & Iris Xe | Probes `OrtSessionOptionsAppendExecutionProvider_DML`. Automatically sets `DisableMemPattern` and `SetSessionExecutionMode(ORT_SEQUENTIAL)` before attaching device `0`. Falls back cleanly if no D3D12 GPU is available (e.g., headless CI). |
+| **CUDA (`"CUDA"`)** | Linux & Windows NVIDIA GPUs | Probes `OrtSessionOptionsAppendExecutionProvider_CUDA` and attaches CUDA device `0` when using a CUDA-enabled ONNX Runtime build. |
+| **CoreML (`"CoreML"`)** | macOS Apple Silicon (M1–M4 Neural Engine / GPU) | Probes `OrtSessionOptionsAppendExecutionProvider_CoreML` (and `OrtAppendExecutionProvider_CoreML`) with default flags on macOS. |
+| **CPU (`"CPU"`)** | Windows, Linux, macOS (x86_64 & ARM64) | Always available on every ONNX Runtime build; tuned via `intra_threads` and full `ORT_ENABLE_ALL` optimizations. |
 
 > [!TIP]
-> **Windows GPU Acceleration in One File**: Drop Microsoft's official DirectML `onnxruntime.dll` (and `DirectML.dll`) into `bin/` or `models/` next to your KiranaLang AOT executable. Every user with an NVIDIA, AMD, or Intel GPU gets instant hardware acceleration with **no 2 GB CUDA toolkit install**.
+> **Vendor-Agnostic Windows GPU Acceleration**: Bundle Microsoft's official `Microsoft.ML.OnnxRuntime.DirectML` (`onnxruntime.dll` + `DirectML.dll`) in `bin/` next to your KiranaLang executable. End users with NVIDIA, AMD, or Intel GPUs get instant acceleration without installing a 2 GB CUDA toolkit.
 
 ---
 
-## 4. Tuning `intra_threads` for Throughput vs UI Smoothness
+## 4. Tuning `intra_threads` for Interactive vs Batch Workloads
 
-`intra_threads` controls ONNX Runtime's intra-operator parallelism (`SetIntraOpNumThreads`) inside each `OnnxSession`:
+`intra_threads` sets ONNX Runtime's `SetIntraOpNumThreads` on every session created by that runtime:
 
-| Workload Profile | Recommended `intra_threads` | Rationale |
+| Workload Profile | Recommended `intra_threads` | Why |
 | :--- | :---: | :--- |
-| **Interactive `KiranaUI` Desktop App (60 fps)** | `2` to `4` (or `max(2, cpu_count() // 2)`) | Leaves physical cores free for the UI render thread, `KiranaIMG` decoding, and `KiranaDB` WAL I/O. |
-| **Headless CLI / Server Batch Indexer (CPU)** | Physical core count (typically `4`–`8`) | Maximizes single-session GEMM / Conv throughput without oversubscribing L3 cache. |
-| **DirectML GPU Active (`rt.provider() == "DirectML"`)** | `2` to `4` (default `4`) | Heavy matrix ops execute on the GPU; 2–4 CPU threads smoothly handle pre/post-processing and small CPU fallback ops. |
-| **Multiple Parallel Worker Sessions** | `1` or `2` per runtime | Prevents thread-pool contention (`workers × intra_threads <= physical_cores`). |
+| **Interactive `KiranaUI` Desktop App (60 fps)** | `2`–`4` (`clamp(cpu_count() // 2, 2, 6)`) | Keeps physical cores responsive for UI rendering, image decoding, and SQLite WAL writes. |
+| **Headless CLI / Server Batch Indexer (CPU)** | Physical core count (`4`–`8`) | Maximizes GEMM and convolution throughput without oversubscribing L3 cache. |
+| **GPU Active (`DirectML` / `CUDA` / `CoreML`)** | `2`–`4` (default `4`) | Heavy matrix kernels execute on GPU/NPU; 2–4 CPU threads handle pre/post ops efficiently. |
+| **Concurrent Multi-Session Workers** | `1`–`2` per worker | Avoids thread-pool oversubscription (`workers * intra_threads <= physical_cores`). |
 
 ```kirana
 from kirana.tasks import cpu_count
 from kiranaonnx import create_runtime
 
-# Adaptive thread tuning for a desktop app
 cores = cpu_count()
 threads = cores // 2
 if threads < 2:
@@ -116,20 +117,17 @@ if threads > 6:
 
 rt = create_runtime("", threads)
 print("Initialized ONNX Runtime with", threads, "intra-op threads | Provider:", rt.provider())
+rt.close()
 ```
 
 ---
 
-## 5. Graceful Fallback Patterns in Production Apps
+## 5. Graceful Fallback Pattern for Desktop Apps
 
-One of KiranaONNX's core design principles is **never crashing a desktop app when ONNX Runtime or a model file is missing**. Always branch cleanly on `rt.available()` and `hub.is_installed(...)`:
+Design production desktop tools so missing ORT binaries or uncached models degrade smoothly to fast deterministic heuristics instead of failing startup:
 
 ```kirana
-# kirana: language=en
-# graceful_ai_fallback.krn — Automatic GPU -> CPU -> Non-AI Heuristic Degradation.
-
 from kirana.buffers import alloc, get as buf_get, set as buf_set
-from kiranaimg import create_image_context
 from kiranaonnx import create_runtime, create_model_hub
 
 class EmbeddingEngine:
@@ -145,19 +143,18 @@ class EmbeddingEngine:
                 self.sess = self.rt.load_session(mpath)
                 self.mode = "onnx_" + self.rt.provider().lower()
             except err:
-                print("ONNX session load failed, falling back:", self.rt.last_error())
+                print("ONNX session load failed, falling back:", str(err))
                 self.sess = none
         elif not self.rt.available():
             print("ONNX Runtime unavailable:", self.rt.last_error())
 
     def compute_vector(img_ctx):
-        # Fast path: GPU / CPU MobileCLIP-S2 semantic embedding (512-d)
         if self.sess != none:
             tensor = img_ctx.to_tensor_f32(224)
             self.sess.bind_f32("image", [1, 3, 224, 224], tensor)
             return self.sess.run_f32("image_embeddings", 512)
 
-        # Zero-dependency fallback: 16-d KiranaIMG histogram color signature
+        # Zero-dependency fallback: 16-bin color histogram signature
         hist = img_ctx.histogram_rgba()
         vec = alloc("f32", 16)
         i = 0
@@ -179,7 +176,7 @@ class EmbeddingEngine:
         return none
 ```
 
-### Next Steps
-
-- Inspect all 8 built-in models, offline caching, and SHA-256 verification in [ModelHub & Offline Caching](model-hub-and-offline-caching.md).
-- Build complete vision, text-search, and neural 3D-LUT pipelines in [End-to-End AI Pipelines](end-to-end-ai-pipelines.md).
+### Troubleshooting Quick Checks
+- **`rt.available() == false`**: Set `ONNXRUNTIME_LIB` to the full path of `onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib` or place it next to your executable, then inspect `rt.last_error()`.
+- **Expected `"DirectML"`, got `"CPU"`**: Verify you are using Microsoft's `DirectML` build of `onnxruntime.dll` (not the CPU-only package) alongside `DirectML.dll`, and check `rt.last_error()` for driver diagnostics.
+- **`KiranaONNX: failed to load native library 'kiranaonnx'`**: Build the native bridge with `zig build -Doptimize=ReleaseSafe` or set `KIRANAONNX_LIB` to the compiled shared library path.

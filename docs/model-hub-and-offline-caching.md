@@ -1,26 +1,26 @@
-# ModelHub, Built-in Catalog & Offline Caching
+# ModelHub, Atomic Staging, SHA-256 Verification & Offline Caching
 
-Shipping 150 MB of neural network weights inside a desktop installer bloats downloads and slows updates. **KiranaONNX** includes **`ModelHub`** (`lib/kiranaonnx/hub.krn`), a declarative catalog and constant-memory streaming cache manager for **KiranaLang** applications—supporting both **on-demand downloads** and **100% air-gapped offline bundles**.
+Bundling 120+ MB of neural network weights inside an installer slows down updates and wastes bandwidth for features a user may never enable. **`ModelHub`** (`lib/kiranaonnx/hub.krn`) gives **KiranaLang** apps a clean, poison-proof local model cache supporting both **on-demand verified downloads** and **100% air-gapped offline bundles**.
 
 ```mermaid
 flowchart LR
     Catalog["default_catalog()<br/>5 Core (74 MB) + 3 Pro (43 MB)"] --> Hub["ModelHub(cache_dir)"]
-    Hub --> Check{"is_installed(id)?"}
-    Check -->|Yes| Verify["Verify SHA-256 / Load Directly"]
-    Check -->|No| Stream["ensure_downloaded(id, url)<br/>kirana.http.download_file (Constant RAM)"]
-    Stream --> Verify
-    Verify --> Sess["rt.load_session(path)"]
+    Hub --> Check{"Cached & Valid?"}
+    Check -->|Yes| Sess["rt.load_session(dest)"]
+    Check -->|No| Part["Stream Download -> dest.part<br/>(kirana.http.download_file)"]
+    Part --> Verify{"Size > 0 &<br/>Native SHA-256 OK?"}
+    Verify -->|Pass| Promote["Atomic Rename:<br/>dest.part -> dest"]
+    Verify -->|Fail| Cleanup["Delete dest.part<br/>Raise Error (Cache Untouched)"]
+    Promote --> Sess
 ```
 
 ---
 
 ## 1. Built-in Model Catalog (`default_catalog()`)
 
-`default_catalog()` ships with **8 curated local vision, face, color, and embedding models** split into two tiers: **Core** (`74 MB` combined) for everyday desktop AI workflows and **Pro** (`43 MB` combined) for optional studio denoising, portrait segmentation, and identity clustering.
+`default_catalog()` provides **8 curated ONNX models** organized into a lightweight **Core** tier (`74 MB`, 5 models) and an optional **Pro** tier (`43 MB`, 3 models). Each entry exposes `filename`, `size_mb`, `tier`, `desc`, and `sha256`:
 
-Every entry below is read directly from `lib/kiranaonnx/hub.krn`:
-
-| Model ID (`key`) | Filename | Size | Tier | Purpose & Description |
+| Model ID (`key`) | Filename | Size | Tier | Purpose |
 | :--- | :--- | :---: | :---: | :--- |
 | **`mobileclip_s2_image`** | `mobileclip_s2_image.onnx` | `38 MB` | `core` | Aspect-preserving visual embeddings for bursts, semantic search & smart albums |
 | **`mobileclip_s2_text`** | `mobileclip_s2_text.onnx` | `26 MB` | `core` | Offline natural-language text encoder paired with MobileCLIP-S2 |
@@ -31,46 +31,64 @@ Every entry below is read directly from `lib/kiranaonnx/hub.krn`:
 | **`bisenet_face_parse`** | `bisenet_face_parsing.onnx` | `13 MB` | `pro` | Optional Pro Pack skin/eye/hair segmentation mask for portrait polish |
 | **`mobilefacenet_arc`** | `w600k_mbf.onnx` | `13 MB` | `pro` | Optional Pro Pack face identity embeddings for 1-click People albums |
 
-**Footprint Summary**:
 - **Core Tier Total**: `74 MB` (5 models)
 - **Pro Tier Total**: `43 MB` (3 models)
 - **Full Catalog Total**: `117 MB` (8 models)
 
 ---
 
-## 2. `ModelHub` API Walkthrough
+## 2. `ModelHub` API Reference
 
-Create a hub targeting any writable cache directory via `create_model_hub(cache_dir = "models")`:
+Create a hub targeting any writable cache folder with `create_model_hub(cache_dir = "models", bridge_lib_path = "")`:
 
-| Method | Signature | Description |
+| Function / Method | Signature | Behavior |
 | :--- | :--- | :--- |
-| **`model_path`** | `hub.model_path(model_id: str) -> str` | Resolves `<cache_dir>/<filename>`. Raises `"ModelHub unknown model id: ..."` if `model_id` is not in `self.catalog`. |
-| **`is_installed`** | `hub.is_installed(model_id: str) -> bool` | Returns `true` if the resolved `.onnx` file currently exists on disk. |
-| **`list_status`** | `hub.list_status() -> list` | Returns a list of dicts—one per catalog model—each with keys `id`, `tier`, `size_mb`, `desc`, `installed`, and `path`. |
-| **`ensure_downloaded`** | `hub.ensure_downloaded(model_id: str, url: str) -> str` | Returns immediately if already cached; otherwise creates `cache_dir` if missing and streams `url` directly to disk using `kirana.http.download_file(url, dest, 300000)` (5-minute timeout, constant memory). |
+| **`sha256_file`** | `sha256_file(path: str, bridge_lib_path: str = "") -> str` | Computes the lowercase 64-character SHA-256 hex digest in constant memory (64 KiB native streaming chunks via `konnx_sha256_file`). |
+| **`model_path`** | `hub.model_path(model_id: str) -> str` | Resolves `<cache_dir>/<filename>` via `kirana.path.path_join`. Raises on unknown `model_id`. |
+| **`is_installed`** | `hub.is_installed(model_id: str) -> bool` | Returns `true` only when the cached file exists **and** has `file_size > 0`. |
+| **`verify_model`** | `hub.verify_model(model_id: str, expected_sha256: str = "") -> bool` | Checks non-empty presence and verifies the file's SHA-256 digest against `expected_sha256` (or the catalog entry's `"sha256"` field). |
+| **`list_status`** | `hub.list_status() -> list` | Returns a list of dicts (`id`, `tier`, `size_mb`, `desc`, `installed`, `path`) for every catalog model. |
+| **`ensure_downloaded`** | `hub.ensure_downloaded(model_id: str, url: str, expected_sha256: str = "") -> str` | Reuses a valid cached file (re-fetching if corrupt); otherwise streams `url` to `<dest>.part`, checks size & SHA-256, and atomically renames to `<dest>`. Deletes `.part` on any failure. |
+| **`install_staged`** | `hub.install_staged(model_id: str, part_path: str, expected_sha256: str = "") -> str` | Validates an already-staged `.part` file (non-empty + optional SHA-256) and promotes it atomically into `cache_dir`, deleting `part_path` on error. |
 
-### Inspecting Local Cache & Downloading On-Demand
+---
+
+## 3. Built-in Atomic Staging & SHA-256 Verification
+
+You no longer need external shell tools (`certutil`, `sha256sum`, `shasum`) to verify downloaded weights. KiranaONNX ships a native Zig SHA-256 engine inside `kiranaonnx` that runs identically on Windows, Linux, and macOS with constant RAM.
+
+### Pinning Checksums on the Catalog or Per Call
 
 ```kirana
-from kiranaonnx import create_model_hub, default_catalog
+from kiranaonnx import create_model_hub, sha256_file
 
 hub = create_model_hub("models")
 
-# Print a clean status table of all 8 cataloged models
-for item in hub.list_status():
-    state = "READY" if item["installed"] else "MISSING"
-    print("[" + state + "]", item["id"], "(" + item["tier"] + ",", str(item["size_mb"]) + " MB) ->", item["path"])
+# Option A: Pin SHA-256 directly on your catalog entries at app startup
+hub.catalog["adaint_3dlut"]["sha256"] = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
-# Download a model only if not already cached locally
+# Option B: Pass expected_sha256 explicitly on download
 base_url = "https://models.example.com/kirana-v1/"
-if not hub.is_installed("adaint_3dlut"):
-    path = hub.ensure_downloaded("adaint_3dlut", base_url + "adaint_3dlut.onnx")
-    print("Downloaded AdaInt 3D-LUT model to:", path)
+path = hub.ensure_downloaded(
+    "adaint_3dlut",
+    base_url + "adaint_3dlut.onnx",
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+)
+
+print("Verified cached model:", path)
+print("On-disk SHA-256:", sha256_file(path))
 ```
 
-### Registering Custom Organization Models
+### Why `.part` Staging Prevents Cache Poisoning
+- If a CDN returns an HTTP error page, drops a connection mid-stream, or delivers a corrupted file, **only `<dest>.part` is touched**.
+- `ensure_downloaded()` detects zero-byte payloads or SHA-256 mismatches, **deletes `<dest>.part` immediately**, and raises a descriptive error—guaranteeing `<dest>` never contains partial or untrusted bytes.
+- If an already-cached `<dest>` fails `expected_sha256` on a subsequent run (for instance after disk corruption or a model upgrade with a new hash), `ensure_downloaded()` removes the stale file and downloads a fresh verified copy automatically.
 
-Because `hub.catalog` is a standard KiranaLang `dict`, you can register private or fine-tuned `.onnx` models right alongside the built-in catalog:
+---
+
+## 4. Registering Custom Organization Models
+
+Because `hub.catalog` is a standard KiranaLang `dict`, you can register private or fine-tuned `.onnx` models alongside the built-in entries:
 
 ```kirana
 hub = create_model_hub("models")
@@ -78,83 +96,25 @@ hub.catalog["dinov2_small_q"] = {
     "filename": "dinov2_small_q.onnx",
     "size_mb": 22,
     "tier": "custom",
-    "desc": "Quantized DINOv2 ViT-S/14 visual similarity backbone"
+    "desc": "Quantized DINOv2 ViT-S/14 visual similarity backbone",
+    "sha256": "your_64_char_lowercase_sha256_here"
 }
-print("Custom model path:", hub.model_path("dinov2_small_q"))
+
+if not hub.verify_model("dinov2_small_q"):
+    hub.ensure_downloaded("dinov2_small_q", "https://intranet.example.com/models/dinov2_small_q.onnx")
 ```
 
 ---
 
-## 3. SHA-256 Integrity Verification
+## 5. Air-Gapped & Offline Desktop App Bundling
 
-`ModelHub.ensure_downloaded(model_id, url)` streams bytes directly to disk using constant RAM via `kirana.http.download_file()`, which prevents out-of-memory spikes even on 200+ MB model files. For production apps downloading weights over public networks, always verify the **SHA-256 digest** against a pinned manifest immediately after download and remove any corrupted or tampered file before calling `rt.load_session()`.
-
-### Production SHA-256 Verification Helper in KiranaLang
-
-```kirana
-# kirana: language=en
-# verified_hub.krn — Pinned SHA-256 verification wrapper around ModelHub.
-
-from kirana.files import exists, remove
-from kirana.process import run_cmd
-from kiranaonnx import create_model_hub
-
-EXPECTED_SHA256 = {
-    "adaint_3dlut": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "scrfd_2_5g":   "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-}
-
-def compute_file_sha256(path: str) -> str:
-    # Try Linux/macOS sha256sum, then macOS shasum, then Windows certutil
-    r = run_cmd(["sha256sum", path], 30000)
-    if r["code"] == 0:
-        parts = r["stdout"].strip().split(" ")
-        if parts.length() > 0:
-            return parts[0].lower()
-
-    r = run_cmd(["shasum", "-a", "256", path], 30000)
-    if r["code"] == 0:
-        parts = r["stdout"].strip().split(" ")
-        if parts.length() > 0:
-            return parts[0].lower()
-
-    r = run_cmd(["certutil", "-hashfile", path, "SHA256"], 30000)
-    if r["code"] == 0:
-        lines = r["stdout"].split("\n")
-        if lines.length() >= 2:
-            return lines[1].strip().replace(" ", "").lower()
-
-    raise "Could not compute SHA-256 for " + path
-
-def ensure_verified_model(hub, model_id: str, url: str) -> str:
-    dest = hub.ensure_downloaded(model_id, url)
-    if EXPECTED_SHA256.contains(model_id):
-        expected = EXPECTED_SHA256[model_id].lower()
-        actual = compute_file_sha256(dest)
-        if actual != expected:
-            # Quarantine/remove untrusted file immediately
-            if exists(dest):
-                remove(dest)
-            raise "SHA-256 mismatch for " + model_id + " (expected " + expected + ", got " + actual + ")"
-    return dest
-```
-
-> [!IMPORTANT]
-> Never load an `.onnx` file into `rt.load_session()` after a failed checksum verification. Always delete the partial or mismatched file so the next call to `ensure_downloaded()` fetches a clean copy.
-
----
-
-## 4. Air-Gapped & Offline Desktop App Bundling
-
-KiranaLang Native AOT apps deployed in photography studios, hospitals, defense networks, or field laptops frequently run **100% offline**. Because `ModelHub` resolves files purely from `cache_dir` before touching the network, bundling offline models requires zero code changes:
-
-### Recommended Desktop Bundle Directory Layout
+Desktop applications deployed in photography studios, clinics, manufacturing floors, or offline laptops frequently run without internet access. Because `ModelHub` resolves cached files from `cache_dir` before making any network request, offline bundling requires zero special flags:
 
 ```text
 MyStudioApp/
 ├── MyStudioApp.exe               # Compiled KiranaLang Native AOT binary
-├── kiranaimg.dll                 # ~528 KB native imaging engine
-├── kiranaonnx.dll                # ~26 KB native ONNX Runtime bridge
+├── kiranaimg.dll                 # Native imaging engine
+├── kiranaonnx.dll                # Native ONNX Runtime bridge + SHA-256 hasher
 ├── kiranadb.dll                  # Bundled SQLite WAL engine
 ├── bin/
 │   ├── onnxruntime.dll           # Official Microsoft ORT DirectML build
@@ -197,7 +157,7 @@ def verify_offline_bundle(models_dir: str = "assets/models") -> dict:
     return report
 ```
 
-### Packaging Tips for Installers (Inno Setup / MSIX / AppImage / DMG)
-1. **Bundle the 5 `core` models (`74 MB`)** inside the base installer so users get instant semantic search, face/blink detection, and neural 3D-LUT color grading on first launch with zero internet access.
-2. **Offer the 3 `pro` models (`43 MB`)** (`nafnet_sidd32`, `bisenet_face_parse`, `mobilefacenet_arc`) as an optional "Studio Pro Pack" downloaded on-demand into a user-writable app-data cache via `hub.ensure_downloaded(...)`—or shipped as a separate offline `.zip` archive for air-gapped teams.
-3. **Never write downloaded models into `Program Files/`**: point `create_model_hub()` at `%LOCALAPPDATA%/MyApp/models` (Windows) or `~/.cache/myapp/models` (Linux/macOS) when downloading at runtime, and fall back to read-only `assets/models` for pre-bundled weights.
+### Installer Best Practices
+1. **Bundle the 5 `core` models (`74 MB`)** inside the base installer so first-run semantic search, face/blink detection, and 3D-LUT grading work immediately offline.
+2. **Deliver the 3 `pro` models (`43 MB`)** as an optional on-demand pack downloaded into a user-writable cache (`%LOCALAPPDATA%/MyApp/models` on Windows, `~/.cache/myapp/models` on Linux/macOS)—never write runtime downloads into read-only `Program Files/`.
+3. **Always pin SHA-256 digests** in your app manifest so `hub.ensure_downloaded()` and `hub.verify_model()` guarantee bit-exact model integrity across updates.

@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Build Shared & Static Native Libraries
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+      - name: Run Zig Unit & C-ABI Safety Tests
+        run: zig build test
+      - name: Check Source File Size Budgets
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./tools/check_src_sizes.ps1

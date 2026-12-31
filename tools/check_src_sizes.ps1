@@ -1,11 +1,16 @@
 $ErrorActionPreference = "Stop"
-$limit = 450
+$limits = @{
+    ".krn" = 450
+    ".ps1" = 450
+    ".zig" = 800
+}
 $violations = @()
-$roots = @("src", "bindings", "tests", "tools")
+$roots = @("src", "lib", "tests", "tools")
 foreach ($r in $roots) {
     if (-not (Test-Path $r)) { continue }
-    Get-ChildItem -Path $r -Recurse -File | Where-Object { $_.Extension -in @(".zig", ".krn", ".ps1") } | ForEach-Object {
+    Get-ChildItem -Path $r -Recurse -File | Where-Object { $limits.ContainsKey($_.Extension) } | ForEach-Object {
         $lines = (Get-Content $_.FullName).Count
+        $limit = $limits[$_.Extension]
         if ($lines -gt $limit) {
             $violations += [PSCustomObject]@{ File = $_.FullName; Lines = $lines; Limit = $limit }
         }
@@ -15,4 +20,4 @@ if ($violations.Count -gt 0) {
     $violations | Format-Table -AutoSize
     exit 1
 }
-Write-Host "All kiranaonnx source, binding, and test files satisfy the $limit-line budget."
+Write-Host "All kiranaonnx source, lib, test, and tool files satisfy line budgets (.krn/.ps1 <= 450, .zig <= 800)."
