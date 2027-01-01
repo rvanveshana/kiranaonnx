@@ -30,16 +30,18 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - name: Build Native Core & Package Kirana Library
+      - name: Build, Test & Package KiranaONNX
         shell: bash
         run: |
           set -euo pipefail
-          zig build -Doptimize=ReleaseSafe
-          mkdir -p dist/pkg
+          zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+          zig build test
+          mkdir -p dist/pkg/include
           cp -r lib dist/pkg/
           cp -r zig-out/lib/* dist/pkg/ 2>/dev/null || true
           cp -r zig-out/bin/* dist/pkg/ 2>/dev/null || true
-          cp README.md kirana.json dist/pkg/ 2>/dev/null || true
+          cp include/kiranaonnx.h dist/pkg/include/
+          cp README.md LICENSE kirana.json dist/pkg/
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path dist/pkg/* -DestinationPath dist/kiranaonnx-${{ matrix.target }}.zip -Force"
           else
@@ -56,7 +58,7 @@ jobs:
   publish:
     needs: [package]
     runs-on: ubuntu-latest
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    if: success() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,12 +69,12 @@ jobs:
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
         working-directory: artifacts
-        run: sha256sum * > SHA256SUMS.txt || true
+        run: sha256sum * > SHA256SUMS.txt
       - name: Generate Dynamic Release Notes
         env:
           INPUT_TAG: ${{ inputs.tag }}
           DISPLAY_NAME: KiranaONNX
-          TAGLINE: Zero-copy local GPU/CPU ONNX Runtime inference bridge and streaming ModelHub for KiranaLang.
+          TAGLINE: Zero-copy local GPU/CPU ONNX Runtime inference bridge and SHA-256 verified ModelHub for KiranaLang.
           DOCS_URL: https://rvanveshana.github.io/kiranaonnx/latest/
         run: |
           set -euo pipefail

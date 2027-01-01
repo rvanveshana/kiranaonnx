@@ -1,93 +1,184 @@
 # kirana: language=en
 ## kiranaonnx — Zero-Copy Local GPU/CPU ONNX Runtime Inference & ModelHub for KiranaLang.
 ##
-## Exposes `OnnxRuntime` and `OnnxSession` for direct buffer inference (DirectML / CoreML /
-## CUDA / CPU) and `ModelHub` for downloading and caching local `.onnx` models.
+## Exposes `OnnxRuntime` and `OnnxSession` for validated buffer inference (DirectML / CUDA /
+## CoreML / CPU) and `ModelHub` for atomic, SHA-256-verified `.onnx` model caching.
 
 from kirana.ffi import (
     ptr_is_null, ptr_release, call_cstr_0, call_void_ptr, call_ptr_i64,
+    call_ptr_i64_i64, call_ptr_i64_buf_i64, call_ptr_cstr_i64,
     call_ptr_cstr_ptr, call_ptr_cstr_i64_i64, call_ptr_cstr_cstr_i64,
     call_ptr_cstr_buf_i64, call_ptr_cstr_ret
 )
 from kirana.buffers import alloc
 from kiranaonnx.loader import load_native
-from kiranaonnx.hub import ModelHub, default_catalog as _default_catalog
+from kiranaonnx.hub import ModelHub, default_catalog as _default_catalog, sha256_file as _sha256_file
 
-## Creates a local `ModelHub` manager that downloads and caches `.onnx` models with SHA-256 verification.
+## Creates a local `ModelHub` manager that downloads, verifies (SHA-256), and caches `.onnx` models.
 ## @param cache_dir: Local directory where downloaded models are stored (default `"models"`).
+## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` bridge library.
 ## @returns Configured `ModelHub` instance.
 ## @example
 ## ```kirana
 ## hub = create_model_hub("models")
-## model_path = hub.ensure("clip_vit_b32_visual")
+## model_path = hub.ensure_downloaded("adaint_3dlut", "https://models.example.com/adaint_3dlut.onnx")
 ## ```
-def create_model_hub(cache_dir: str = "models") -> ModelHub:
-    return ModelHub(cache_dir)
+def create_model_hub(cache_dir: str = "models", bridge_lib_path: str = "") -> ModelHub:
+    return ModelHub(cache_dir, bridge_lib_path)
 
-## Returns the built-in catalog of supported local vision and embedding ONNX models.
-## @returns Dictionary mapping model keys to download URLs, sizes, and metadata.
+## Returns the built-in catalog of supported local vision, face, color, and embedding ONNX models.
+## @returns Dictionary mapping model keys to filenames, sizes, tiers, descriptions, and optional SHA-256 digests.
 def default_catalog() -> dict:
     return _default_catalog()
 
-## Loaded ONNX neural network session supporting zero-copy `f32`/`i64` tensor binding and inference.
+## Computes the lowercase 64-character SHA-256 hex digest of a local file in constant memory.
+## @param path: Local filesystem path to hash.
+## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` bridge library.
+## @returns 64-character lowercase SHA-256 hex string.
+def sha256_file(path: str, bridge_lib_path: str = "") -> str:
+    return _sha256_file(path, bridge_lib_path)
+
+## Loaded ONNX neural network session supporting validated `f32`/`i64` tensor binding and single/multi-output inference.
 class OnnxSession:
     ## Wraps a native ONNX session handle (prefer calling `runtime.load_session(model_path)`).
     ## @param lib: Loaded KiranaONNX bridge library handle.
     ## @param handle: Native session pointer handle.
     ## @param model_path: Filesystem path to the loaded `.onnx` model.
-    def __init__(lib: int, handle: int, model_path: str):
+    ## @param runtime: Optional parent `OnnxRuntime` instance for rich error diagnostics.
+    def __init__(lib: int, handle: int, model_path: str, runtime = none):
         self.lib = lib
         self.handle = handle
         self.model_path = model_path
+        self.runtime = runtime
         self.closed = false
 
+    def _check_open():
+        if self.closed:
+            raise "KiranaONNX: OnnxSession for '" + self.model_path + "' is closed"
+
+    def _diag() -> str:
+        if self.runtime != none and not self.runtime.closed:
+            msg = self.runtime.last_error()
+            if msg != "":
+                return ": " + msg
+        return ""
+
     ## Declares the tensor dimensions for a named model input before binding data.
-    ## @param name: ONNX graph input tensor name (e.g., `"pixel_values"`).
-    ## @param shape: List of integer dimensions (e.g., `[1, 3, 224, 224]`).
+    ## Rejects empty shapes, negative dimensions, or ranks exceeding 8.
+    ## @param name: ONNX graph input tensor name (e.g., `"image"`).
+    ## @param shape: List of non-negative integer dimensions (e.g., `[1, 3, 224, 224]`).
     ## @returns `0` on success.
+    ## @raises RuntimeError: If the session is closed or the shape is invalid.
     def set_shape(name: str, shape: list) -> int:
+        self._check_open()
+        if shape.length() == 0 or shape.length() > 8:
+            raise "KiranaONNX: input shape rank for '" + name + "' must be between 1 and 8"
         parts = []
         for d in shape:
             parts.append(str(d))
         csv = ",".join(parts)
-        return call_ptr_cstr_cstr_i64(self.lib, "konnx_session_set_input_shape", self.handle, name, csv)
+        rc = call_ptr_cstr_cstr_i64(self.lib, "konnx_session_set_input_shape", self.handle, name, csv)
+        if rc < 0:
+            raise "KiranaONNX: set_shape failed for input '" + name + "' with shape [" + csv + "] (code " + str(rc) + ")"
+        return rc
 
-    ## Binds a contiguous `f32` `kirana.buffers` tensor to a named model input with zero copying.
+    ## Binds a contiguous `f32` `kirana.buffers` tensor to a named model input.
+    ## Reuses internal staging buffers in place when byte lengths match to avoid per-frame heap churn.
     ## @param name: ONNX graph input tensor name.
     ## @param shape: Tensor shape list (e.g., `[1, 3, 224, 224]`).
     ## @param f32_buf: Contiguous `f32` buffer (e.g., from `KiranaIMG.to_tensor_f32(224)`).
-    ## @returns `0` on success.
+    ## @returns Number of bound bytes on success.
+    ## @raises RuntimeError: If the session is closed, shape is invalid, or binding fails.
     def bind_f32(name: str, shape: list, f32_buf) -> int:
+        self._check_open()
         self.set_shape(name, shape)
-        return call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_f32", self.handle, name, f32_buf)
+        rc = call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_f32", self.handle, name, f32_buf)
+        if rc < 0:
+            raise "KiranaONNX: bind_f32 failed for input '" + name + "' (code " + str(rc) + ")"
+        return rc
 
     ## Binds a contiguous `i64` token/index buffer to a named model input.
     ## @param name: ONNX graph input tensor name (e.g., `"input_ids"`).
     ## @param shape: Tensor shape list (e.g., `[1, 77]`).
     ## @param i64_buf: Contiguous `i64` buffer.
-    ## @returns `0` on success.
+    ## @returns Number of bound bytes on success.
+    ## @raises RuntimeError: If the session is closed, shape is invalid, or binding fails.
     def bind_i64(name: str, shape: list, i64_buf) -> int:
+        self._check_open()
         self.set_shape(name, shape)
-        return call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_i64", self.handle, name, i64_buf)
+        rc = call_ptr_cstr_buf_i64(self.lib, "konnx_session_bind_i64", self.handle, name, i64_buf)
+        if rc < 0:
+            raise "KiranaONNX: bind_i64 failed for input '" + name + "' (code " + str(rc) + ")"
+        return rc
 
-    ## Executes forward inference on the bound inputs and writes the named output tensor into a new `f32` buffer.
-    ## @param output_name: ONNX graph output tensor name (e.g., `"image_embeds"`).
+    ## Executes forward inference on the bound inputs and writes the named `f32` output tensor into a new buffer.
+    ## Validates that the model output dtype is `f32` (ONNX type `1`) and that `last_output_len() <= max_floats`.
+    ## @param output_name: ONNX graph output tensor name (e.g., `"image_embeddings"`).
     ## @param max_floats: Maximum number of `f32` elements expected in the output tensor.
     ## @returns Contiguous `f32` output buffer.
-    ## @raises RuntimeError: If ONNX Runtime execution fails.
+    ## @raises RuntimeError: If the session is closed, execution fails, dtype is not `f32`, or output exceeds `max_floats`.
     def run_f32(output_name: str, max_floats: int):
+        self._check_open()
+        if max_floats <= 0:
+            raise "KiranaONNX: max_floats must be > 0"
         out = alloc("f32", max_floats)
         rc = call_ptr_cstr_buf_i64(self.lib, "konnx_session_run", self.handle, output_name, out)
         if rc < 0:
-            raise "KiranaONNX run failed for output '" + output_name + "'"
+            raise "KiranaONNX: run_f32 failed for output '" + output_name + "'" + self._diag()
+        out_dtype = self.last_output_dtype()
+        if out_dtype != 1:
+            raise "KiranaONNX: output '" + output_name + "' has ONNX dtype " + str(out_dtype) + ", expected f32 (1)"
+        out_len = self.last_output_len()
+        if out_len > max_floats:
+            raise "KiranaONNX: output '" + output_name + "' truncated (" + str(out_len) + " elements > max_floats=" + str(max_floats) + ")"
         return out
 
-    ## Returns the exact number of elements produced by the most recent `run_f32()` invocation.
+    ## Executes a single forward pass fetching multiple named `f32` output tensors at once.
+    ## Avoids redundant inference passes on multi-head models such as `scrfd_2_5g`.
+    ## @param output_names: Non-empty list of ONNX graph output tensor names.
+    ## @returns List of exact-sized `f32` `kirana.buffers` tensors corresponding to `output_names`.
+    ## @raises RuntimeError: If the session is closed, execution fails, or any output is not `f32`.
+    def run_multi_f32(output_names: list) -> list:
+        self._check_open()
+        if output_names.length() == 0:
+            raise "KiranaONNX: run_multi_f32 requires at least one output name"
+        csv = ",".join(output_names)
+        count = call_ptr_cstr_i64(self.lib, "konnx_session_run_multi", self.handle, csv)
+        if count < 0:
+            raise "KiranaONNX: run_multi_f32 failed for [" + csv + "]" + self._diag()
+        results = []
+        i = 0
+        while i < count:
+            dt = call_ptr_i64_i64(self.lib, "konnx_session_output_dtype", self.handle, i, 0)
+            if dt != 1:
+                raise "KiranaONNX: output #" + str(i) + " ('" + output_names[i] + "') has ONNX dtype " + str(dt) + ", expected f32 (1)"
+            elen = call_ptr_i64_i64(self.lib, "konnx_session_output_len", self.handle, i, 0)
+            if elen < 0:
+                raise "KiranaONNX: failed to query output length for index " + str(i)
+            buf = alloc("f32", elen)
+            if elen > 0:
+                rc = call_ptr_i64_buf_i64(self.lib, "konnx_session_read_output", self.handle, i, buf)
+                if rc < 0:
+                    raise "KiranaONNX: failed to read output #" + str(i)
+            results.append(buf)
+            i = i + 1
+        return results
+
+    ## Returns the exact number of elements produced by the most recent inference call.
     ## @returns Element count as `int`.
+    ## @raises RuntimeError: If the session is closed.
     def last_output_len() -> int:
+        self._check_open()
         return call_ptr_i64(self.lib, "konnx_session_last_output_len", self.handle)
 
-    ## Releases the native ONNX session and GPU/CPU tensor allocations deterministically.
+    ## Returns the ONNX `ONNXTensorElementDataType` integer code of the most recent output tensor.
+    ## @returns ONNX dtype integer (`1` = `f32`, `7` = `i64`, `10` = `f16`, `16` = `bf16`, etc.).
+    ## @raises RuntimeError: If the session is closed.
+    def last_output_dtype() -> int:
+        self._check_open()
+        return call_ptr_i64(self.lib, "konnx_session_last_output_dtype", self.handle)
+
+    ## Releases the native ONNX session and bound tensor allocations deterministically (idempotent).
     def close():
         if not self.closed:
             call_void_ptr(self.lib, "konnx_session_destroy", self.handle)
@@ -98,7 +189,7 @@ class OnnxSession:
 ## Manages the ONNX Runtime environment, hardware execution provider (DirectML/CUDA/CoreML/CPU), and loaded sessions.
 class OnnxRuntime:
     ## Initializes a new ONNX Runtime environment.
-    ## @param ort_lib_path: Optional explicit path to `onnxruntime.dll` / `libonnxruntime.so`.
+    ## @param ort_lib_path: Optional explicit path to `onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib`.
     ## @param intra_threads: Number of CPU intra-op threads (default `4`).
     ## @param bridge_lib_path: Optional explicit path to the KiranaONNX bridge shared library.
     ## @raises RuntimeError: If the runtime handle cannot be created.
@@ -109,37 +200,50 @@ class OnnxRuntime:
             raise "KiranaONNX: failed to create runtime handle"
         self.closed = false
 
+    def _check_open():
+        if self.closed:
+            raise "KiranaONNX: OnnxRuntime is closed"
+
     ## Returns the semantic version string of KiranaONNX.
     ## @returns Version string.
+    ## @raises RuntimeError: If the runtime is closed.
     def version() -> str:
+        self._check_open()
         return call_cstr_0(self.lib, "konnx_version")
 
     ## Reports whether a usable ONNX Runtime shared library was discovered and initialized.
     ## @returns `true` if inference is ready, `false` otherwise.
+    ## @raises RuntimeError: If the runtime is closed.
     def available() -> bool:
+        self._check_open()
         return call_ptr_i64(self.lib, "konnx_runtime_available", self.handle) == 1
 
-    ## Returns the active hardware execution provider (e.g., `"DirectML"`, `"CUDA"`, `"CoreML"`, or `"CPU"`).
+    ## Returns the active hardware execution provider (`"DirectML"`, `"CUDA"`, `"CoreML"`, `"CPU"`, or `"unavailable"`).
     ## @returns Provider name string.
+    ## @raises RuntimeError: If the runtime is closed.
     def provider() -> str:
+        self._check_open()
         return call_ptr_cstr_ret(self.lib, "konnx_runtime_provider", self.handle)
 
     ## Returns the last diagnostic error message reported by ONNX Runtime.
     ## @returns Error message string.
+    ## @raises RuntimeError: If the runtime is closed.
     def last_error() -> str:
+        self._check_open()
         return call_ptr_cstr_ret(self.lib, "konnx_runtime_last_error", self.handle)
 
     ## Loads an `.onnx` model file into an executable `OnnxSession`.
     ## @param model_path: Path to the `.onnx` model file.
     ## @returns Ready-to-run `OnnxSession`.
-    ## @raises RuntimeError: If the model file cannot be loaded or validated.
+    ## @raises RuntimeError: If the runtime is closed or the model file cannot be loaded.
     def load_session(model_path: str) -> OnnxSession:
+        self._check_open()
         sh = call_ptr_cstr_ptr(self.lib, "konnx_session_load", self.handle, model_path)
         if ptr_is_null(sh):
-            raise "KiranaONNX failed to load model " + model_path + ": " + self.last_error()
-        return OnnxSession(self.lib, sh, model_path)
+            raise "KiranaONNX: failed to load model '" + model_path + "': " + self.last_error()
+        return OnnxSession(self.lib, sh, model_path, self)
 
-    ## Shuts down the ONNX Runtime environment and frees all native handles.
+    ## Shuts down the ONNX Runtime handle (idempotent; defers native teardown until all child sessions close).
     def close():
         if not self.closed:
             call_void_ptr(self.lib, "konnx_runtime_destroy", self.handle)

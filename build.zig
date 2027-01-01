@@ -42,6 +42,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     test_mod.addImport("kiranaonnx_core", core_mod);
+    test_mod.addImport("kiranaonnx_c_api", shared_mod);
     const unit_tests = b.addTest(.{ .root_module = test_mod });
     const run_tests = b.addRunArtifact(unit_tests);
     b.step("test", "Run kiranaonnx runtime bridge tests").dependOn(&run_tests.step);

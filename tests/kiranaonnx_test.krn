@@ -1,21 +1,106 @@
 # kirana: language=en
-# tests/kiranaonnx_test.krn — VM + AOT verification for KiranaONNX bridge & ModelHub catalog.
+# tests/kiranaonnx_test.krn — VM + AOT verification for KiranaONNX bridge, lifetime guards & ModelHub.
 
-from kiranaonnx import create_runtime, create_model_hub
+from kirana.path import exists, mkdir, path_join
+from kirana.files import write_text, remove, rmdir
+from kiranaonnx import create_runtime, create_model_hub, sha256_file
 
 def check(cond, msg: str):
     if not cond:
         raise "kiranaonnx_test FAILED: " + msg
 
+# 1. Runtime lifecycle & closed handle UAF guards
 rt = create_runtime()
-check(rt.version() == "0.1.0", "version")
+check(rt.version() == "0.1.0", "version mismatch")
 prov = rt.provider()
-check(prov.length() > 0, "provider string")
-
-hub = create_model_hub("zig-out/models")
-status = hub.list_status()
-check(status.length() == 8, "expected 8 models in catalog, got " + str(status.length()))
-check(hub.model_path("mobileclip_s2_image").find("mobileclip_s2_image.onnx") >= 0, "model path")
+check(prov.length() > 0, "provider string empty")
+_ = rt.available()
+_ = rt.last_error()
 
 rt.close()
+rt.close()  # Idempotent close
+
+closed_guarded = false
+try:
+    _ = rt.provider()
+except err:
+    closed_guarded = str(err).find("closed") >= 0
+check(closed_guarded, "expected closed runtime guard on provider()")
+
+closed_load_guarded = false
+try:
+    _ = rt.load_session("missing.onnx")
+except err:
+    closed_load_guarded = str(err).find("closed") >= 0
+check(closed_load_guarded, "expected closed runtime guard on load_session()")
+
+# 2. ModelHub catalog, SHA-256 verification & corrupt .part cleanup
+test_dir = "zig-out/test_modelhub_cache"
+if not exists("zig-out"):
+    mkdir("zig-out")
+if not exists(test_dir):
+    mkdir(test_dir)
+
+hub = create_model_hub(test_dir)
+status = hub.list_status()
+check(status.length() == 8, "expected 8 models in catalog, got " + str(status.length()))
+check(hub.model_path("mobileclip_s2_image").find("mobileclip_s2_image.onnx") >= 0, "model path resolution")
+
+unknown_failed = false
+try:
+    _ = hub.model_path("does_not_exist")
+except err:
+    unknown_failed = str(err).find("unknown model id") >= 0
+check(unknown_failed, "expected unknown model id error")
+
+# 3. Verify native streaming SHA-256 against NIST test vector ("abc")
+abc_sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+dest_lut = hub.model_path("adaint_3dlut")
+part_lut = dest_lut + ".part"
+if exists(dest_lut):
+    remove(dest_lut)
+if exists(part_lut):
+    remove(part_lut)
+
+write_text(part_lut, "abc")
+check(sha256_file(part_lut) == abc_sha, "NIST SHA-256 mismatch for 'abc'")
+
+# 3a. Corrupt checksum must reject, delete .part, and NOT poison dest
+corrupt_rejected = false
+try:
+    _ = hub.install_staged("adaint_3dlut", part_lut, "0000000000000000000000000000000000000000000000000000000000000000")
+except err:
+    corrupt_rejected = str(err).find("SHA-256 mismatch") >= 0
+check(corrupt_rejected, "expected SHA-256 mismatch rejection")
+check(not exists(part_lut), "corrupt .part file must be deleted")
+check(not exists(dest_lut), "corrupt download must never create dest file")
+check(not hub.is_installed("adaint_3dlut"), "model must not be marked installed after corruption")
+
+# 3b. Empty 0-byte .part must reject and delete .part
+write_text(part_lut, "")
+empty_rejected = false
+try:
+    _ = hub.install_staged("adaint_3dlut", part_lut, "")
+except err:
+    empty_rejected = str(err).find("empty") >= 0
+check(empty_rejected, "expected empty file rejection")
+check(not exists(part_lut), "empty .part file must be deleted")
+check(not exists(dest_lut), "empty download must never create dest file")
+
+# 3c. Valid .part with matching SHA-256 promotes atomically to dest
+write_text(part_lut, "abc")
+promoted = hub.install_staged("adaint_3dlut", part_lut, abc_sha)
+check(promoted == dest_lut, "promoted path mismatch")
+check(not exists(part_lut), "promoted .part must no longer exist")
+check(exists(dest_lut), "promoted dest must exist")
+check(hub.is_installed("adaint_3dlut"), "model must report installed")
+check(hub.verify_model("adaint_3dlut", abc_sha), "verify_model should pass with matching SHA-256")
+check(not hub.verify_model("adaint_3dlut", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"), "verify_model should fail on wrong SHA-256")
+
+# Cleanup temp cache
+if exists(dest_lut):
+    remove(dest_lut)
+if exists(test_dir):
+    rmdir(test_dir)
+
 print("kiranaonnx_test: PASS | provider=" + prov)

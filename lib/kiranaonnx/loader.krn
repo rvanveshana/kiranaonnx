@@ -1,44 +1,29 @@
 # kirana: language=en
-## kiranaonnx.loader — Automatic cross-OS native kiranaonnx shared library discovery.
+## kiranaonnx.loader — Cross-OS native `kiranaonnx` shared library discovery.
 ##
-## Probes an explicit override path, the `KIRANAONNX_LIB` environment variable,
-## and standard Windows (`.dll`), Linux (`.so`), and macOS (`.dylib`) locations.
+## Uses KiranaLang's built-in `kirana.ffi.open("kiranaonnx")` auto-discovery with optional
+## explicit path and `KIRANAONNX_LIB` environment variable overrides.
 
 from kirana.ffi import open as ffi_open
+from kirana.path import env_get
 
-## Discovers and opens the native `kiranaonnx` shared library via `kirana.ffi.open`.
-## Checks `explicit_path`, the `KIRANAONNX_LIB` environment variable, and common relative build/dist paths.
-## @param explicit_path: Optional explicit filesystem path to the native kiranaonnx library (auto-discovered when empty).
+## Discovers and opens the native `kiranaonnx` shared library.
+## Resolution order: `explicit_path` -> `KIRANAONNX_LIB` env var -> `kirana.ffi.open("kiranaonnx")`.
+## @param explicit_path: Optional explicit filesystem path to the native `kiranaonnx` library.
 ## @returns Non-negative FFI library handle returned by `kirana.ffi.open`.
-## @raises RuntimeError: If no kiranaonnx shared library can be located or opened.
+## @raises RuntimeError: If the native `kiranaonnx` shared library cannot be loaded.
 def load_native(explicit_path: str = "") -> int:
-    candidates = []
-    if explicit_path != "":
-        candidates.append(explicit_path)
-    env_p = __kirana_env("KIRANAONNX_LIB")
-    if env_p != none and str(env_p) != "":
-        candidates.append(str(env_p))
-    candidates.append("kiranaonnx.dll")
-    candidates.append("dist/lib/kiranaonnx.dll")
-    candidates.append("dist/kiranaonnx.dll")
-    candidates.append(".kirana/deps/kiranaonnx.dll")
-    candidates.append("zig-out/bin/kiranaonnx.dll")
-    candidates.append("../kiranaonnx/dist/lib/kiranaonnx.dll")
-    candidates.append("../kiranaonnx/zig-out/bin/kiranaonnx.dll")
-    candidates.append("../../kiranaonnx/zig-out/bin/kiranaonnx.dll")
-    candidates.append("bin/kiranaonnx.dll")
-    candidates.append("libkiranaonnx.so")
-    candidates.append("dist/lib/libkiranaonnx.so")
-    candidates.append("zig-out/lib/libkiranaonnx.so")
-    candidates.append("libkiranaonnx.dylib")
-    candidates.append("dist/lib/libkiranaonnx.dylib")
-    candidates.append("zig-out/lib/libkiranaonnx.dylib")
-
-    for path in candidates:
-        try:
-            lib = ffi_open(path)
-            if lib >= 0:
-                return lib
-        except:
-            pass
-    raise "KiranaONNX: could not locate kiranaonnx shared library"
+    target = explicit_path.strip()
+    if target == "":
+        env_p = env_get("KIRANAONNX_LIB")
+        if env_p != none and str(env_p).strip() != "":
+            target = str(env_p).strip()
+    if target == "":
+        target = "kiranaonnx"
+    try:
+        lib = ffi_open(target)
+        if lib < 0:
+            raise "invalid FFI handle " + str(lib)
+        return lib
+    except err:
+        raise "KiranaONNX: failed to load native library '" + target + "': " + str(err)
