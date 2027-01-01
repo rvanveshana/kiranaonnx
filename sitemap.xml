@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/</loc><priority>1.0</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/runtime-and-execution-providers/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/architecture/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/end-to-end-ai-pipelines/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/use-cases-and-advantages/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/model-hub-and-offline-caching/</loc><priority>0.8</priority></url>
-<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/tutorials-01-first-local-inference/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/tutorials-02-end-to-end-vision-pipeline/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/how-to-cache-and-verify-models-offline/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/how-to-handle-dynamic-shapes-and-batching/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/how-to-select-gpu-execution-providers/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/how-to-troubleshoot-ort-runtime-and-drivers/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/topics-architecture-and-ort-bridge/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/topics-execution-provider-tradeoffs/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/reference-model-hub-api/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/reference-providers-and-env-vars/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/guides/reference-session-and-runtime-api/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx-hub/</loc><priority>0.8</priority></url>
 <url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx-loader/</loc><priority>0.8</priority></url>
+<url><loc>https://rvanveshana.github.io/kiranaonnx/latest/api/kiranaonnx/</loc><priority>0.8</priority></url>
 </urlset>
