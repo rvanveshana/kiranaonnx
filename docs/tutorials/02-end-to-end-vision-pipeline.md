@@ -1,44 +1,35 @@
-# End-to-End Local AI Pipelines in KiranaLang
+# Tutorial 2: Build an End-to-End Offline Vision Pipeline
 
-This guide walks through runnable **KiranaLang** AI pipelines connecting **`KiranaIMG`** -> **`KiranaONNX`** (`OnnxSession`) -> **`KiranaVec`** -> **`KiranaDB`**. Tensors flow between engines as contiguous `kirana.buffers` allocations with **zero Python overhead, deterministic resource cleanup, and full dtype/bounds validation**.
+Combine KiranaIMG, KiranaONNX, KiranaVec, and KiranaDB to index local photos with MobileCLIP-S2 embeddings, run multi-head face detection, and apply neural 3D-LUT grading.
+
+In this tutorial you will build three practical offline workflows that pass contiguous `kirana.buffers` tensors directly between KiranaLang ecosystem libraries without Python, NumPy, or cloud APIs:
+
+1. **Semantic photo indexing and search**: Decode photos with `KiranaIMG`, generate 512-dim embeddings with `mobileclip_s2_image`, index unit vectors in `KiranaVec`, and persist metadata in `KiranaDB`.
+2. **Text-to-image query encoding**: Bind `i64` token IDs to `mobileclip_s2_text` using `bind_i64()`.
+3. **Single-pass multi-head face detection and neural 3D-LUT color grading**: Use `run_multi_f32()` with `scrfd_2_5g` and feed `adaint_3dlut` outputs directly into `KiranaIMG.apply_lut3d()`.
 
 ```mermaid
 flowchart LR
     RAW["Camera RAW / JPEG"] --> IMG["KiranaIMG<br/>decode() + to_tensor_f32()"]
-    IMG -->|f32 NCHW Buffer| ONNX["KiranaONNX OnnxSession<br/>bind_f32() / bind_i64() -> run_f32() / run_multi_f32()"]
-    ONNX -->|f32 Embedding| VEC["KiranaVec<br/>VectorIndex (Top-K Cosine Search)"]
-    ONNX -->|f32 33^3 LUT| LUT["KiranaIMG<br/>apply_lut3d() -> save_jpg()"]
-    IMG --> DB["KiranaDB Async ORM<br/>SQLite WAL Persistence"]
+    IMG -->|"f32 NCHW buffer"| ONNX["KiranaONNX OnnxSession<br/>bind_f32 / bind_i64 -> run_f32 / run_multi_f32"]
+    ONNX -->|"512-d f32 embedding"| VEC["KiranaVec<br/>VectorIndex (Top-K Cosine)"]
+    ONNX -->|"33x33x33x3 f32 LUT"| LUT["KiranaIMG<br/>apply_lut3d() -> save_jpg()"]
+    IMG --> DB["KiranaDB<br/>SQLite WAL Persistence"]
     VEC --> DB
 ```
 
----
+## Prerequisites
 
-## 1. `OnnxSession` Method Reference
+- Native libraries built or installed for `kiranaonnx`, `kiranaimg`, `kiranavec`, and `kiranadb`.
+- Microsoft ONNX Runtime (`onnxruntime.dll` / `libonnxruntime.so` / `libonnxruntime.dylib`) available on a discovery path or via `ONNXRUNTIME_LIB`.
+- Cached `.onnx` files under `models/` (`mobileclip_s2_image.onnx`, `mobileclip_s2_text.onnx`, `scrfd_2.5g.onnx`, `adaint_3dlut.onnx`). See [Cache and Verify Models Offline](../how-to/cache-and-verify-models-offline.md) to stage and verify them with SHA-256.
 
-Every inference pipeline uses these methods on `OnnxSession` (`lib/kiranaonnx.krn`):
+## Part 1: Offline Semantic Photo Indexer (`KiranaIMG` + `KiranaONNX` + `KiranaVec` + `KiranaDB`)
 
-| Method | Signature | Role & Validation |
-| :--- | :--- | :--- |
-| **`set_shape`** | `sess.set_shape(name: str, shape: list) -> int` | Declares input tensor dimensions (rank 1–8, non-negative ints). Raises on invalid shapes or closed sessions. |
-| **`bind_f32`** | `sess.bind_f32(name: str, shape: list, f32_buf) -> int` | Sets shape and binds a contiguous `f32` `kirana.buffers` tensor (ONNX `FLOAT`, dtype `1`). Reuses staging buffers in place when byte lengths match. |
-| **`bind_i64`** | `sess.bind_i64(name: str, shape: list, i64_buf) -> int` | Sets shape and binds a contiguous `i64` `kirana.buffers` tensor (ONNX `INT64`, dtype `7`) for token IDs and attention masks. |
-| **`run_f32`** | `sess.run_f32(output_name: str, max_floats: int)` | Runs the ONNX graph and returns an `f32` buffer. Verifies output dtype is `f32` (`1`) and raises if `last_output_len() > max_floats` (no silent truncation). |
-| **`run_multi_f32`** | `sess.run_multi_f32(output_names: list) -> list` | Executes **one** forward pass for multiple `f32` outputs and returns exact-sized `f32` buffers in order (ideal for multi-head detectors like `scrfd_2_5g`). |
-| **`last_output_len`** | `sess.last_output_len() -> int` | Exact element count produced by the most recent inference call. |
-| **`last_output_dtype`** | `sess.last_output_dtype() -> int` | ONNX `ONNXTensorElementDataType` code of the most recent output (`1` = `f32`, `7` = `i64`, `10` = `f16`, `16` = `bf16`). |
-| **`close`** | `sess.close()` | Deterministically releases `OrtSession` and bound buffers (idempotent). |
-
----
-
-## 2. Pipeline 1: Local Visual Semantic Search (`KiranaIMG` + `KiranaONNX` + `KiranaVec` + `KiranaDB`)
-
-Ingests a folder of photos, computes 512-dimensional MobileCLIP-S2 visual embeddings locally on GPU/CPU, indexes unit vectors in **KiranaVec** for instant Top-K cosine similarity search, and persists metadata + binary embeddings in WAL-mode **KiranaDB**:
+Create `semantic_photo_index.krn`. Notice that `OnnxRuntime`, `OnnxSession`, and `KiranaIMG`'s image context are created once outside the file loop and closed inside a single `finally` block:
 
 ```kirana
 # kirana: language=en
-# semantic_photo_index.krn — End-to-End KiranaIMG -> KiranaONNX -> KiranaVec -> KiranaDB Pipeline.
-
 from kirana.path import list_dir, path_join, extension
 from kirana.time import now_ms
 from kiranaimg import create_image_context
@@ -49,14 +40,14 @@ from kiranadb import (
 )
 
 PhotoAsset = define_model("photo_assets", {
-    "id":          TextField(primary_key=true),
-    "path":        TextField(unique=true, index=true),
-    "camera":      TextField(default=""),
-    "iso":         IntField(default=0),
-    "phash":       TextField(index=true, default=""),
-    "sharpness":   FloatField(default=0.0),
-    "embedding":   BlobField(nullable=true),
-    "indexed_at":  DateTimeField(index=true, default=0)
+    "id":         TextField(primary_key=true),
+    "path":       TextField(unique=true, index=true),
+    "camera":     TextField(default=""),
+    "iso":        IntField(default=0),
+    "phash":      TextField(index=true, default=""),
+    "sharpness":  FloatField(default=0.0),
+    "embedding":  BlobField(nullable=true),
+    "indexed_at": DateTimeField(index=true, default=0)
 })
 
 def index_and_search_folder(folder: str, db_path: str, models_dir: str = "models"):
@@ -64,13 +55,16 @@ def index_and_search_folder(folder: str, db_path: str, models_dir: str = "models
     await db.auto_migrate([PhotoAsset])
 
     hub = create_model_hub(models_dir)
+    if not hub.is_installed("mobileclip_s2_image"):
+        await db.close()
+        raise "Missing model: " + hub.model_path("mobileclip_s2_image")
+
     rt = create_runtime("", 4)
     if not rt.available():
         await db.close()
         raise "ONNX Runtime not found: " + rt.last_error()
 
-    model_file = hub.model_path("mobileclip_s2_image")
-    sess = rt.load_session(model_file)
+    sess = rt.load_session(hub.model_path("mobileclip_s2_image"))
     img = create_image_context()
     vec_index = create_vector_index(512)
 
@@ -82,29 +76,32 @@ def index_and_search_folder(folder: str, db_path: str, models_dir: str = "models
         idx = 0
         for name in entries:
             ext = extension(name).lower()
-            if ext != ".jpg" and ext != ".jpeg" and ext != ".png" and ext != ".cr3" and ext != ".nef" and ext != ".arw":
+            if (
+                ext != ".jpg" and ext != ".jpeg" and ext != ".png"
+                and ext != ".cr3" and ext != ".nef" and ext != ".arw"
+            ):
                 continue
 
             fpath = path_join(folder, name)
             pid = "img_" + str(idx + 1)
 
-            # A. Single-pass EXIF + shrink-on-load decode
+            # 1. Extract EXIF metadata and shrink-on-load decode
             meta = img.probe_exif(fpath)
             img.decode(fpath, 640)
             phash = img.phash_hex()
             sharp = img.sharpness()
 
-            # B. 224x224 NCHW f32 tensor -> ONNX inference (reuses input staging buffer!)
+            # 2. Convert to [1, 3, 224, 224] f32 NCHW tensor and run inference
             tensor = img.to_tensor_f32(224)
             sess.bind_f32("image", [1, 3, 224, 224], tensor)
             raw_emb = sess.run_f32("image_embeddings", 512)
 
-            # C. L2-normalize and index in KiranaVec
+            # 3. L2-normalize and insert into KiranaVec
             unit_emb = normalize_f32(raw_emb)
             vec_index.add(pid, unit_emb)
             indexed_vectors[pid] = unit_emb
 
-            # D. Stage row for atomic KiranaDB bulk insert
+            # 4. Stage row for bulk SQLite WAL write
             rows_to_save.append({
                 "id": pid,
                 "path": fpath,
@@ -121,7 +118,7 @@ def index_and_search_folder(folder: str, db_path: str, models_dir: str = "models
             await db.objects(PhotoAsset).bulk_create(rows_to_save)
             print("Indexed", rows_to_save.length(), "photos on provider:", rt.provider())
 
-        # E. Top-5 visually similar photos
+        # 5. Query Top-5 visually similar photos
         if rows_to_save.length() > 1:
             query_id = rows_to_save[0]["id"]
             hits = vec_index.search(indexed_vectors[query_id], 5, 0.25)
@@ -137,13 +134,22 @@ def index_and_search_folder(folder: str, db_path: str, models_dir: str = "models
         await db.close()
 ```
 
----
+Example output on a 250-photo shoot folder:
 
-## 3. Pipeline 2: Multimodal Text-to-Image Search (`bind_i64`)
+```text
+Indexed 250 photos on provider: DirectML
+Top visual matches for img_1:
+  score= 0.999999 | photos/DSC01001.JPG | sharp= 412.6
+  score= 0.941284 | photos/DSC01002.JPG | sharp= 438.1
+  score= 0.887410 | photos/DSC01004.JPG | sharp= 390.4
+```
 
-Use `sess.bind_i64()` to bind tokenized `INT64` sequences (such as CLIP's `[1, 77]` token IDs) into `mobileclip_s2_text.onnx` and query the same `KiranaVec` index offline:
+## Part 2: Add Offline Natural-Language Text Queries (`bind_i64`)
+
+Once images are indexed in `KiranaVec`, encode text queries with `mobileclip_s2_text.onnx` using `bind_i64()` to bind an `INT64` `[1, 77]` token buffer:
 
 ```kirana
+# kirana: language=en
 from kirana.buffers import alloc, set as buf_set
 from kiranavec import normalize_f32
 
@@ -164,16 +170,14 @@ def encode_text_query(rt, hub, token_ids: list, context_len: int = 77):
         text_sess.close()
 ```
 
-> [!TIP]
-> For multi-input NLP encoders (BERT, BGE, E5) requiring both `input_ids` and `attention_mask`, call `sess.bind_i64("input_ids", [1, seq_len], ids_buf)` and `sess.bind_i64("attention_mask", [1, seq_len], mask_buf)` before calling `sess.run_f32(...)`.
+Feed the returned normalized 512-dim vector straight into `vec_index.search(text_vec, 10, 0.20)` to retrieve matching photos completely offline.
 
----
+## Part 3: Single-Pass Multi-Head Face Detection (`run_multi_f32`)
 
-## 4. Pipeline 3: Multi-Head Face Detection in One Pass (`run_multi_f32`)
-
-Detectors like `scrfd_2_5g` expose multiple output tensors (classification scores, bounding boxes, and 5-point landmarks per stride). Use `run_multi_f32()` so ONNX Runtime runs the backbone **once** and returns exact-sized `f32` buffers for every head:
+Detectors such as `scrfd_2_5g` expose multiple output tensors (classification scores, bounding boxes, and 5-point landmarks per feature stride). Calling `run_f32()` three separate times would execute the convolutional backbone three times. Use `run_multi_f32()` so ONNX Runtime runs the graph once and returns exact-sized `f32` buffers in the requested order:
 
 ```kirana
+# kirana: language=en
 from kirana.buffers import length as buf_len
 from kiranaimg import create_image_context
 from kiranaonnx import create_runtime, create_model_hub
@@ -198,13 +202,12 @@ def detect_faces_single_pass(image_path: str, models_dir: str = "models"):
         rt.close()
 ```
 
----
+## Part 4: Neural Adaptive 3D-LUT Color Grading (`adaint_3dlut`)
 
-## 5. Pipeline 4: Neural Adaptive 3D-LUT Color Grading (`KiranaONNX` -> `KiranaIMG.apply_lut3d`)
-
-`adaint_3dlut` outputs a `33 × 33 × 33 × 3` contiguous `f32` buffer (`107,811` floats) in the exact R-fastest layout expected by `KiranaIMG.apply_lut3d()`:
+`adaint_3dlut` (`3 MB`) predicts a `33 x 33 x 33 x 3` contiguous `f32` 3D lookup table (`107,811` floats) directly in the layout expected by `KiranaIMG.apply_lut3d()`:
 
 ```kirana
+# kirana: language=en
 from kiranaimg import create_image_context
 from kiranaonnx import create_runtime, create_model_hub
 
@@ -213,8 +216,8 @@ def neural_auto_grade(in_path: str, out_path: str, models_dir: str = "models"):
     rt = create_runtime("", 4)
     img = create_image_context()
     sess = rt.load_session(hub.model_path("adaint_3dlut"))
-
     try:
+        # 1. Predict 3D-LUT from a fast 256x256 preview tensor
         img.decode(in_path, 512)
         tensor = img.to_tensor_f32(256)
 
@@ -225,6 +228,7 @@ def neural_auto_grade(in_path: str, out_path: str, models_dir: str = "models"):
         if sess.last_output_len() != lut_floats:
             raise "Unexpected LUT size from adaint_3dlut: " + str(sess.last_output_len())
 
+        # 2. Decode full-resolution master and apply predicted 3D-LUT
         img.decode(in_path, 0)
         img.apply_lut3d(lut_f32)
         img.save_jpg(out_path, 94)
@@ -235,13 +239,12 @@ def neural_auto_grade(in_path: str, out_path: str, models_dir: str = "models"):
         rt.close()
 ```
 
----
+## Part 5: Keep Desktop UIs Responsive with `kirana.tasks`
 
-## 6. Pipeline 5: Non-Blocking Background Inference Worker (`kirana.tasks`)
-
-Offload batch embedding or face detection onto a dedicated OS thread with `kirana.tasks` so interactive `KiranaUI` screens remain at 60 fps and respond to cancellation instantly:
+For interactive `KiranaUI` applications, move batch inference into a background OS thread using `kirana.tasks` with a lower `intra_threads` budget (such as `2`) and check a shared cancellation flag between frames:
 
 ```kirana
+# kirana: language=en
 from kirana.tasks import send, shared_get
 from kirana.json import encode as json_encode
 from kiranaimg import create_image_context
@@ -267,7 +270,7 @@ def ai_embed_worker(paths: list, model_path: str, progress_ch, cancel_flag) -> i
                 img.decode(p, 480)
                 tensor = img.to_tensor_f32(224)
                 sess.bind_f32("image", [1, 3, 224, 224], tensor)
-                emb = sess.run_f32("image_embeddings", 512)
+                _ = sess.run_f32("image_embeddings", 512)
                 done = done + 1
                 send(progress_ch, json_encode({
                     "kind": "progress",
@@ -286,7 +289,8 @@ def ai_embed_worker(paths: list, model_path: str, progress_ch, cancel_flag) -> i
     return done
 ```
 
-### Session Lifecycle Checklist
-1. **Load once, run thousands of frames**: Keep `OnnxSession` outside tight loops; `bind_f32()` reuses its staging buffer in place when tensor byte sizes remain unchanged.
-2. **Always pair `close()` with `try / finally`**: Close sessions before runtimes for clean GPU/CPU teardown (KiranaONNX also refcounts the underlying `Runtime` atomically as a safety net against out-of-order closes).
-3. **Use `run_multi_f32()` for multi-head models**: Avoid executing the same neural backbone repeatedly for separate output heads.
+## Next Steps
+
+- Learn how to package models for air-gapped machines in [Cache and Verify Models Offline](../how-to/cache-and-verify-models-offline.md).
+- Batch multiple images per GPU dispatch in [Handle Dynamic Shapes and Batching](../how-to/handle-dynamic-shapes-and-batching.md).
+- Compare GPU vs CPU execution trade-offs in [Execution Provider Trade-offs](../topics/execution-provider-tradeoffs.md).

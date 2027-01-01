@@ -1,9 +1,10 @@
 # kirana: language=en
-## kiranaonnx.hub — Local ONNX ModelHub catalog, atomic staging & SHA-256 verification.
+## kiranaonnx.hub — Local ONNX ModelHub catalog, atomic staging, and SHA-256 verification.
 ##
-## Defines the built-in 8-model Core/Pro `.onnx` catalog and provides `ModelHub` for
-## constant-memory streaming downloads into `.part` staging files, native SHA-256 digest
-## verification, atomic promotion into the local cache, and automatic cleanup on failure.
+## Defines the built-in 8-model Core/Pro `.onnx` catalog (`default_catalog()`), exposes a
+## constant-memory native streaming file hasher (`sha256_file()`), and provides `ModelHub` for
+## streaming downloads into `.part` staging files, SHA-256 digest verification, atomic promotion
+## into a local cache directory, and automatic `.part` cleanup on any error.
 
 from kirana.http import download_file
 from kirana.path import path_join, exists, mkdir
@@ -13,11 +14,43 @@ from kirana.buffers import bytes_alloc, to_string
 from kiranaonnx.loader import load_native
 
 ## Computes the lowercase 64-character SHA-256 hex digest of a local file in constant memory.
-## Streams the file in 64 KiB chunks via KiranaONNX's native Zig SHA-256 implementation.
-## @param path: Filesystem path to the file to hash.
-## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` shared library.
+##
+## Streams `path` in fixed 64 KiB chunks through the native Zig `konnx_sha256_file` export
+## (`std.crypto.hash.sha2.Sha256`), so multi-gigabyte `.onnx` checkpoints hash with bounded RAM
+## and without spawning external OS tools (`certutil`, `sha256sum`, `shasum`). UTF-8 file paths
+## are converted to UTF-16 on Windows (`CreateFileW`) and opened with `fopen(..., "rb")` on POSIX.
+##
+## @param path: Local filesystem path to the file to hash.
+## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` shared library
+##   (default `""` uses `KIRANAONNX_LIB` or FFI auto-discovery).
 ## @returns 64-character lowercase hexadecimal SHA-256 digest string.
-## @raises RuntimeError: If the file cannot be opened, read, or hashed.
+## @raises RuntimeError: If the bridge library cannot be loaded, `path` cannot be opened or read,
+##   or native hashing returns a status other than `64`.
+## @note Empty (0-byte) files hash cleanly to the NIST SHA-256 empty-input digest
+##   `"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"`.
+## @see ModelHub.verify_model, ModelHub.install_staged
+## @example Computing the SHA-256 checksum of a local ONNX model
+## ```kirana
+## from kiranaonnx.hub import sha256_file
+##
+## digest = sha256_file("models/adaint_3dlut.onnx")
+## print("SHA-256:", digest)
+## ```
+## @example Using an explicit bridge library path in a custom bundle layout
+## ```kirana
+## from kiranaonnx.hub import sha256_file
+##
+## digest = sha256_file("assets/models/scrfd_2.5g.onnx", "bin/kiranaonnx.dll")
+## ```
+## @example Handling a missing or unreadable model file
+## ```kirana
+## from kiranaonnx.hub import sha256_file
+##
+## try:
+##     _ = sha256_file("models/does_not_exist.onnx")
+## except err:
+##     print("Checksum failed:", str(err))
+## ```
 def sha256_file(path: str, bridge_lib_path: str = "") -> str:
     lib = load_native(bridge_lib_path)
     out = bytes_alloc(64)
@@ -26,8 +59,36 @@ def sha256_file(path: str, bridge_lib_path: str = "") -> str:
         raise "ModelHub: failed to compute SHA-256 for '" + path + "' (code " + str(rc) + ")"
     return to_string(out)
 
-## Returns the built-in catalog of supported local ONNX vision, face, color, and embedding models.
-## @returns Dictionary mapping each model ID string to metadata (`filename`, `size_mb`, `tier`, `desc`, `sha256`).
+## Returns a fresh copy of the built-in 8-model ONNX catalog.
+##
+## The catalog contains 5 `core` models (`74 MB` total: `mobileclip_s2_image`,
+## `mobileclip_s2_text`, `scrfd_2_5g`, `face_landmarker`, `adaint_3dlut`) and 3 optional `pro`
+## models (`43 MB` total: `nafnet_sidd32`, `bisenet_face_parse`, `mobilefacenet_arc`). Every
+## entry is a dict with keys `filename`, `size_mb`, `tier`, `desc`, and `sha256`.
+##
+## @returns Dictionary mapping each model ID string to its metadata dictionary.
+## @note Each call returns a newly constructed dictionary, so mutating `sha256` digests or adding
+##   custom model IDs on one `ModelHub` instance does not affect subsequent calls.
+## @see ModelHub, create_model_hub
+## @example Inspecting Core vs Pro catalog footprints
+## ```kirana
+## from kiranaonnx.hub import default_catalog
+##
+## cat = default_catalog()
+## core_mb = 0
+## for mid in cat.keys():
+##     if cat[mid]["tier"] == "core":
+##         core_mb = core_mb + cat[mid]["size_mb"]
+## print("Core tier total MB:", core_mb)
+## ```
+## @example Listing all catalog filenames and descriptions
+## ```kirana
+## from kiranaonnx.hub import default_catalog
+##
+## for mid in default_catalog().keys():
+##     entry = default_catalog()[mid]
+##     print(mid, "->", entry["filename"], "|", entry["desc"])
+## ```
 def default_catalog() -> dict:
     return {
         "mobileclip_s2_image": {
@@ -88,11 +149,57 @@ def default_catalog() -> dict:
         }
     }
 
-## Manages a local cache directory of ONNX models backed by `default_catalog()`.
+## Manages a local ONNX model cache backed by `default_catalog()` and custom catalog entries.
+##
+## `ModelHub` resolves model paths inside `cache_dir`, verifies existing files with constant-memory
+## native SHA-256 hashing, and prevents cache poisoning by downloading into `<dest>.part`,
+## validating size and digest, and atomically renaming into place only on success. Custom or
+## private models can be registered at runtime by adding entries to `hub.catalog`.
+##
+## @note Creating a `ModelHub` does not touch the filesystem or require network access; `cache_dir`
+##   is created lazily only when `install_staged()` or `ensure_downloaded()` writes a model.
+## @see create_model_hub, default_catalog, sha256_file
+## @example Checking installed models and resolving paths offline
+## ```kirana
+## from kiranaonnx.hub import ModelHub
+##
+## hub = ModelHub("assets/models")
+## if hub.is_installed("adaint_3dlut"):
+##     print("Ready:", hub.model_path("adaint_3dlut"))
+## ```
+## @example Registering a private custom model with a pinned SHA-256 digest
+## ```kirana
+## from kiranaonnx.hub import ModelHub
+##
+## hub = ModelHub("models")
+## hub.catalog["custom_vit"] = {
+##     "filename": "custom_vit.onnx",
+##     "size_mb": 22,
+##     "tier": "custom",
+##     "desc": "Internal quantized ViT feature extractor",
+##     "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+## }
+## ```
 class ModelHub:
-    ## Initializes a `ModelHub` targeting `cache_dir` with the built-in model catalog.
+    ## Initializes a `ModelHub` targeting `cache_dir` with a fresh `default_catalog()`.
+    ##
+    ## Stores `self.cache_dir`, `self.bridge_lib_path`, and a mutable `self.catalog` dictionary.
+    ## Does not create `cache_dir` on disk until an installation or download runs.
+    ##
     ## @param cache_dir: Local directory where `.onnx` model files are cached (default `"models"`).
-    ## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` bridge for SHA-256 hashing.
+    ## @param bridge_lib_path: Optional explicit path to the native `kiranaonnx` bridge library
+    ##   used by `sha256_file()` during verification.
+    ## @returns Initialized `ModelHub` instance.
+    ## @see kiranaonnx.create_model_hub
+    ## @example Using the default cache directory
+    ## ```kirana
+    ## hub = ModelHub()
+    ## print(hub.model_path("scrfd_2_5g"))  # "models/scrfd_2.5g.onnx"
+    ## ```
+    ## @example Targeting a user-writable cache with an explicit bridge library path
+    ## ```kirana
+    ## hub = ModelHub("C:/Users/me/AppData/Local/MyApp/models", "bin/kiranaonnx.dll")
+    ## ```
     def __init__(cache_dir: str = "models", bridge_lib_path: str = ""):
         self.cache_dir = cache_dir
         self.bridge_lib_path = bridge_lib_path
@@ -108,27 +215,89 @@ class ModelHub:
         return ""
 
     ## Resolves the expected local filesystem path for a cataloged model ID.
+    ##
+    ## Joins `self.cache_dir` with `self.catalog[model_id]["filename"]` via `kirana.path.path_join`.
+    ## Does not verify whether the file currently exists on disk.
+    ##
     ## @param model_id: Model identifier key present in `self.catalog`.
-    ## @returns Joined path `<cache_dir>/<filename>` for the model.
-    ## @raises RuntimeError: If `model_id` is not present in the catalog.
+    ## @returns Local path string `<cache_dir>/<filename>`.
+    ## @raises RuntimeError: If `model_id` is not registered in `self.catalog`.
+    ## @see ModelHub.is_installed, ModelHub.verify_model
+    ## @example Resolving a built-in model path for `rt.load_session()`
+    ## ```kirana
+    ## hub = ModelHub("assets/models")
+    ## path = hub.model_path("mobileclip_s2_image")
+    ## ```
+    ## @example Catching an unknown model identifier
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## try:
+    ##     _ = hub.model_path("unknown_model")
+    ## except err:
+    ##     print("Catalog lookup failed:", str(err))
+    ## ```
     def model_path(model_id: str) -> str:
         if not self.catalog.contains(model_id):
             raise "ModelHub unknown model id: " + model_id
         return path_join(self.cache_dir, self.catalog[model_id]["filename"])
 
     ## Checks whether a non-empty cached `.onnx` file for `model_id` exists in `self.cache_dir`.
+    ##
+    ## Fast metadata check (`exists` + `file_size > 0`) that does not read file contents or compute
+    ## SHA-256. Use `verify_model()` when cryptographic integrity verification is required.
+    ##
     ## @param model_id: Model identifier key present in `self.catalog`.
-    ## @returns `true` if the cached model file exists and has size > 0, `false` otherwise.
+    ## @returns `true` if the cached model file exists and has size > 0 bytes, `false` otherwise.
+    ## @raises RuntimeError: If `model_id` is not registered in `self.catalog`.
+    ## @see ModelHub.verify_model, ModelHub.list_status
+    ## @example Guarding optional Pro-tier features on disk presence
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## if hub.is_installed("nafnet_sidd32"):
+    ##     print("Pro high-ISO denoiser is ready")
+    ## ```
+    ## @example Handling a zero-byte placeholder file
+    ## ```kirana
+    ## # Even if an empty 0-byte file exists at dest, is_installed() returns false.
+    ## hub = ModelHub("models")
+    ## ready = hub.is_installed("adaint_3dlut")
+    ## ```
     def is_installed(model_id: str) -> bool:
         dest = self.model_path(model_id)
         if not exists(dest):
             return false
         return file_size(dest) > 0
 
-    ## Verifies that a cached model exists, is non-empty, and matches its expected SHA-256 digest (if set).
+    ## Verifies that a cached model exists, is non-empty, and matches its expected SHA-256 digest.
+    ##
+    ## Digest precedence: non-empty `expected_sha256` (stripped and lowercased) overrides the
+    ## catalog entry's `"sha256"` field. If neither specifies a digest, `verify_model()` checks
+    ## only non-empty file existence and returns `true` without hashing.
+    ##
     ## @param model_id: Model identifier key present in `self.catalog`.
-    ## @param expected_sha256: Optional SHA-256 hex override (falls back to catalog entry `"sha256"`).
-    ## @returns `true` if present and valid, `false` otherwise.
+    ## @param expected_sha256: Optional 64-character SHA-256 hex digest override (case-insensitive;
+    ##   default `""` falls back to `self.catalog[model_id]["sha256"]`).
+    ## @returns `true` if the cached file is present, non-empty, and matches the expected digest;
+    ##   `false` if missing, empty, or mismatched.
+    ## @raises RuntimeError: If `model_id` is unknown or native SHA-256 reading fails unexpectedly.
+    ## @note Uppercase or padded hex strings (for example `"BA78..."`) are normalized to lowercase
+    ##   before comparison.
+    ## @see sha256_file, ModelHub.ensure_downloaded
+    ## @example Verifying an offline bundle against a pinned digest
+    ## ```kirana
+    ## hub = ModelHub("assets/models")
+    ## ok = hub.verify_model(
+    ##     "adaint_3dlut",
+    ##     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    ## )
+    ## ```
+    ## @example Relying on a catalog-level pinned digest
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## hub.catalog["scrfd_2_5g"]["sha256"] = "YOUR_64_CHAR_HEX_DIGEST"
+    ## if not hub.verify_model("scrfd_2_5g"):
+    ##     print("Model missing or corrupted; re-download required")
+    ## ```
     def verify_model(model_id: str, expected_sha256: str = "") -> bool:
         dest = self.model_path(model_id)
         if not exists(dest) or file_size(dest) <= 0:
@@ -138,8 +307,29 @@ class ModelHub:
             return true
         return sha256_file(dest, self.bridge_lib_path) == want
 
-    ## Lists all cataloged models with their tier, size, description, install status, and local path.
-    ## @returns List of status dicts containing `id`, `tier`, `size_mb`, `desc`, `installed`, and `path`.
+    ## Lists every cataloged model with its tier, size, description, install status, and cache path.
+    ##
+    ## Evaluates `is_installed(mid)` and `model_path(mid)` for every key in `self.catalog`,
+    ## including any custom models registered after construction.
+    ##
+    ## @returns List of status dicts, each with keys `id`, `tier`, `size_mb`, `desc`, `installed`,
+    ##   and `path`.
+    ## @see ModelHub.is_installed, default_catalog
+    ## @example Rendering a CLI status table for all models
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## for item in hub.list_status():
+    ##     state = "OK" if item["installed"] else "MISSING"
+    ##     print(item["id"], "[" + item["tier"] + "]", str(item["size_mb"]) + " MB ->", state)
+    ## ```
+    ## @example Collecting missing Core-tier models during offline preflight
+    ## ```kirana
+    ## hub = ModelHub("assets/models")
+    ## missing = []
+    ## for item in hub.list_status():
+    ##     if item["tier"] == "core" and not item["installed"]:
+    ##         missing.append(item["id"])
+    ## ```
     def list_status() -> list:
         out = []
         for mid in self.catalog.keys():
@@ -154,13 +344,43 @@ class ModelHub:
             })
         return out
 
-    ## Verifies a staged `.part` file (non-empty and optional SHA-256) and atomically promotes it to `dest`.
-    ## Always removes `part_path` on any verification or promotion error so the cache is never poisoned.
+    ## Verifies a staged `.part` file and atomically promotes it into `self.cache_dir`.
+    ##
+    ## Validates that `part_path` exists, has `file_size > 0`, and matches the resolved SHA-256
+    ## digest (`expected_sha256` or the catalog's `"sha256"`). Creates `self.cache_dir` if absent,
+    ## removes any stale file at `<dest>`, and renames `part_path` to `<dest>`. On any error,
+    ## `part_path` is deleted in the `except` block so partial or corrupt files never linger or
+    ## poison the cache.
+    ##
     ## @param model_id: Model identifier key present in `self.catalog`.
-    ## @param part_path: Path to the staged temporary `.part` file.
-    ## @param expected_sha256: Optional expected lowercase/uppercase 64-char SHA-256 hex digest.
-    ## @returns Final cached destination path.
-    ## @raises RuntimeError: If the staged file is empty, missing, or fails SHA-256 verification.
+    ## @param part_path: Filesystem path to the staged temporary `.part` file.
+    ## @param expected_sha256: Optional 64-character SHA-256 hex digest override (case-insensitive;
+    ##   default `""` falls back to `self.catalog[model_id]["sha256"]`).
+    ## @returns Final cached destination path `<cache_dir>/<filename>`.
+    ## @raises RuntimeError: If `model_id` is unknown, `part_path` is missing or empty, the SHA-256
+    ##   digest mismatches, or filesystem promotion fails.
+    ## @warning If `part_path` fails verification, it is unlinked automatically before re-raising.
+    ##   Always stage into a temporary `.part` path rather than passing an original archive file.
+    ## @see ModelHub.ensure_downloaded, sha256_file
+    ## @example Promoting a custom-downloaded or air-gapped USB staged file
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## dest = hub.install_staged(
+    ##     "adaint_3dlut",
+    ##     "models/adaint_3dlut.onnx.part",
+    ##     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    ## )
+    ## print("Installed at:", dest)
+    ## ```
+    ## @example Handling checksum mismatch without poisoning the cache
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## try:
+    ##     _ = hub.install_staged("adaint_3dlut", "models/bad.part", "0000" * 16)
+    ## except err:
+    ##     # models/bad.part has been removed; hub.is_installed("adaint_3dlut") remains false
+    ##     print("Rejected corrupt staged file:", str(err))
+    ## ```
     def install_staged(model_id: str, part_path: str, expected_sha256: str = "") -> str:
         dest = self.model_path(model_id)
         want = self._expected_sha256(model_id, expected_sha256)
@@ -185,14 +405,49 @@ class ModelHub:
                 remove(part_path)
             raise err
 
-    ## Ensures `model_id` is cached and verified in `self.cache_dir`, streaming from `url` into `<dest>.part` if missing.
-    ## Verifies non-empty payload and SHA-256 digest (when provided or configured on the catalog entry) before
-    ## atomically renaming `<dest>.part` to `<dest>`, deleting `<dest>.part` on any error.
+    ## Ensures `model_id` is cached and verified in `self.cache_dir`, downloading only when needed.
+    ##
+    ## Checks `<dest>` first: if it exists, is non-empty, and matches the resolved SHA-256 digest
+    ## (when configured), returns `<dest>` immediately with zero network traffic. If `<dest>` is
+    ## empty or fails checksum verification, removes the stale file and streams `url` into
+    ## `<dest>.part` via `kirana.http.download_file(url, part, 300000)` (5-minute timeout), then
+    ## delegates validation and atomic rename to `install_staged()`. Any network, zero-byte, or
+    ## checksum failure removes `<dest>.part` before raising.
+    ##
     ## @param model_id: Model identifier key present in `self.catalog`.
-    ## @param url: HTTP(S) download URL for the `.onnx` model file.
-    ## @param expected_sha256: Optional 64-char SHA-256 hex checksum override.
-    ## @returns Local filesystem path to the verified cached model file.
-    ## @raises RuntimeError: If download fails, yields an empty payload, or fails SHA-256 verification.
+    ## @param url: HTTP or HTTPS URL serving the `.onnx` model binary.
+    ## @param expected_sha256: Optional 64-character SHA-256 hex digest override (case-insensitive;
+    ##   default `""` falls back to `self.catalog[model_id]["sha256"]`).
+    ## @returns Local filesystem path to the verified cached `.onnx` file.
+    ## @raises RuntimeError: If `model_id` is unknown, the HTTP download fails or writes 0 bytes,
+    ##   or SHA-256 verification fails.
+    ## @note In production deployments, always pin `expected_sha256` (either per call or on
+    ##   `hub.catalog[model_id]["sha256"]`) so tampered or truncated CDN responses are rejected.
+    ## @see ModelHub.install_staged, ModelHub.verify_model
+    ## @example Downloading and verifying a Core model on first run
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## path = hub.ensure_downloaded(
+    ##     "adaint_3dlut",
+    ##     "https://models.example.com/v1/adaint_3dlut.onnx",
+    ##     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    ## )
+    ## ```
+    ## @example Using catalog-pinned digests with automatic offline cache reuse
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## hub.catalog["scrfd_2_5g"]["sha256"] = "YOUR_64_CHAR_HEX_DIGEST"
+    ## # Second run returns immediately without hitting the network when hash matches
+    ## path = hub.ensure_downloaded("scrfd_2_5g", "https://models.example.com/v1/scrfd_2.5g.onnx")
+    ## ```
+    ## @example Handling offline or transient download failures cleanly
+    ## ```kirana
+    ## hub = ModelHub("models")
+    ## try:
+    ##     path = hub.ensure_downloaded("nafnet_sidd32", "https://models.example.com/nafnet.onnx")
+    ## except err:
+    ##     print("Optional Pro model unavailable; continuing with Core pipeline:", str(err))
+    ## ```
     def ensure_downloaded(model_id: str, url: str, expected_sha256: str = "") -> str:
         dest = self.model_path(model_id)
         want = self._expected_sha256(model_id, expected_sha256)

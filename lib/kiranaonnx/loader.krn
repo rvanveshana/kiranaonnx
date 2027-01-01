@@ -1,17 +1,55 @@
 # kirana: language=en
 ## kiranaonnx.loader — Cross-OS native `kiranaonnx` shared library discovery.
 ##
-## Uses KiranaLang's built-in `kirana.ffi.open("kiranaonnx")` auto-discovery with optional
-## explicit path and `KIRANAONNX_LIB` environment variable overrides.
+## Resolves and opens the compiled Zig `kiranaonnx` C-ABI bridge (`kiranaonnx.dll` on Windows,
+## `libkiranaonnx.so` on Linux, `libkiranaonnx.dylib` on macOS) through `kirana.ffi.open`.
+## Supports explicit per-call path overrides, the `KIRANAONNX_LIB` environment variable, and
+## KiranaLang's built-in library search paths.
 
 from kirana.ffi import open as ffi_open
 from kirana.path import env_get
 
-## Discovers and opens the native `kiranaonnx` shared library.
-## Resolution order: `explicit_path` -> `KIRANAONNX_LIB` env var -> `kirana.ffi.open("kiranaonnx")`.
-## @param explicit_path: Optional explicit filesystem path to the native `kiranaonnx` library.
-## @returns Non-negative FFI library handle returned by `kirana.ffi.open`.
-## @raises RuntimeError: If the native `kiranaonnx` shared library cannot be loaded.
+## Discovers and opens the native `kiranaonnx` bridge shared library.
+##
+## Resolves the target library in strict precedence order:
+## 1. Non-empty `explicit_path` (after stripping surrounding whitespace).
+## 2. Non-empty `KIRANAONNX_LIB` environment variable (via `kirana.path.env_get`).
+## 3. Logical library name `"kiranaonnx"`, delegating to `kirana.ffi.open("kiranaonnx")` across
+##    the executable directory, `KIRANA_LIB_DIRS`, `zig-out/bin`, `zig-out/lib`, and `dist/lib`.
+##
+## This loader opens only the KiranaONNX bridge itself; Microsoft's official `onnxruntime` shared
+## library is discovered separately inside native code when `OnnxRuntime` is constructed.
+##
+## @param explicit_path: Optional filesystem path to `kiranaonnx.dll`, `libkiranaonnx.so`, or
+##   `libkiranaonnx.dylib`. Pass `""` (default) to use `KIRANAONNX_LIB` or FFI auto-discovery.
+## @returns Non-negative integer FFI library handle returned by `kirana.ffi.open`.
+## @raises RuntimeError: If the target shared library cannot be found, fails OS dynamic loading,
+##   or yields a negative FFI handle.
+## @note Whitespace-only values in `explicit_path` or `KIRANAONNX_LIB` are ignored and fall
+##   through to the next resolution stage.
+## @see kiranaonnx.create_runtime, kiranaonnx.hub.sha256_file
+## @example Auto-discovering the bridge library in a standard project layout
+## ```kirana
+## from kiranaonnx.loader import load_native
+##
+## lib = load_native()
+## print("Loaded native bridge handle:", lib)
+## ```
+## @example Loading a packaged bridge from an explicit deployment path
+## ```kirana
+## from kiranaonnx.loader import load_native
+##
+## lib = load_native("bin/kiranaonnx.dll")
+## ```
+## @example Handling a missing bridge binary with actionable diagnostics
+## ```kirana
+## from kiranaonnx.loader import load_native
+##
+## try:
+##     lib = load_native("nonexistent/libkiranaonnx.so")
+## except err:
+##     print("Build with 'zig build -Doptimize=ReleaseSafe' or set KIRANAONNX_LIB:", str(err))
+## ```
 def load_native(explicit_path: str = "") -> int:
     target = explicit_path.strip()
     if target == "":
